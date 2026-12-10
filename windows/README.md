@@ -1,0 +1,19 @@
+# The Gypsy Princess Rescue for Windows
+
+The game runs in current Edge, Chrome, Firefox and other modern browsers. Unzip the download, then double-click `Start The Gypsy Princess Rescue.bat`. No installer or network connection is needed.
+
+It is the same story and the same twenty mini games as the Linux and Android versions.
+
+## Accessibility
+
+- Works with NVDA, JAWS and Narrator. After every choice, focus moves to the new story text so your screen reader reads it.
+- Tab and Shift+Tab move between the story and the choices. Enter or Space chooses. Number keys 1 to 9 and 0 pick choices 1 to 10.
+- F1 gives keyboard help, F2 returns to the story, and Escape stops the computer voice.
+- The game does not talk over your screen reader. Read story aloud speaks once. The Voice check box lets the game read every scene for players without a screen reader.
+- Optional recorded ambience and effects are off by default. Turn them on and set the volume in the Sound section.
+
+Best mini game stars are saved in the browser.
+
+For an installable browser app, host the `www` folder on a secure HTTPS web server, open it in Edge or Chrome, and choose Install app from the browser menu.
+
+License: GNU GPL version 3 or later. See LICENSE.txt.

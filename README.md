@@ -1,0 +1,74 @@
+# The Gypsy Princess Rescue
+
+An accessible story adventure set in an enchanted 1600s realm. Navigate the dungeon, castle archive, forest and corn maze; answer four true or false questions for each of two dragons and two ogres; then help Marigold leave the vine-covered cottage. Visit the hall of twenty mini games from the opening screen or at any point on the journey. Afterward, make choices across a full life in the realm.
+
+## The twenty mini games
+
+Each game has its own rules, new puzzles every time, and up to three stars. Your best stars are saved in `~/.local/share/gypsy-princess-rescue`.
+
+1. Tweety's Echo: remember a growing list of sounds.
+2. Bugs Bunny's Carrot Count: adding and taking away.
+3. Daffy's Rhyme Race: find the rhyming word.
+4. The Compass Trail: work out which way you face after turns.
+5. The Wizard's Number: higher or lower guessing.
+6. The Dragon's Gems: take turns taking gems; take the last one to win.
+7. The Corn Maze: walk a new maze to the exit.
+8. Letter Lanterns: guess the hidden word letter by letter.
+9. Unicorn Hoofbeat: what comes next.
+10. Ogre's Heavy Pockets: two-step coin puzzles.
+11. The Bell Tower Code: crack a three-number code with bells and chimes.
+12. Odd One Out at the Fair: find what does not belong.
+13. Marigold's Book Sort: put books in alphabetical order.
+14. Dragon's Cave Riddles: answer the dragon's riddles.
+15. The Sleeping Dragon's Hoard: push your luck for gold.
+16. Garden Shape Hunt: sides and corners.
+17. Clockmaker's Minute: hours later and earlier.
+18. Hot and Cold Treasure: search a field by warmer and colder.
+19. The Helpful Potion: reach an exact amount with the fewest spoonfuls.
+20. Queen Sweetpea's Card Pairs: a matching pairs memory game.
+
+Linux (GTK3), Windows and Android all have the same story and the same twenty games.
+
+## Run
+
+From this directory, enter the Nix shell and start the game:
+
+```sh
+nix-shell
+python3 realm_game.py
+```
+
+Or build and run the package with `nix-build` and the resulting `result/bin/gypsy-princess-rescue`.
+
+## Windows
+
+Download `GypsyPrincessRescue-Windows.zip` from the latest release, unzip it, and double-click `Start The Gypsy Princess Rescue.bat`. It runs offline in Edge, Chrome or Firefox. Build the zip with `windows/make-zip.sh`. See [windows/README.md](windows/README.md). To install it as a browser app, host the `www` folder over HTTPS and use the browser's Install app command.
+
+## Android
+
+Download `GypsyPrincessRescue-debug.apk` from the latest release and install it. To build it yourself, use the Android SDK shell:
+
+```sh
+cd mobile/android
+nix-shell sdk.nix --run ./build.sh
+```
+
+The APK is `mobile/android/build/GypsyPrincessRescue-debug.apk`. It is signed with a local debug key for testing or personal installation. TalkBack reads the labeled controls, and the Read story aloud button uses Android text-to-speech.
+
+## Accessibility
+
+Use Tab and Shift+Tab to move between the story and the choices, then Enter or Space to choose. Number keys 1 to 9 and 0 pick choices 1 to 10. After every choice, keyboard focus moves to the new story text so a screen reader reads it at once. F1 gives keyboard help, F2 returns to the story, and Escape stops the computer voice. The game works with Orca, Linda and other GTK screen readers. It does not talk over your screen reader: the Read story aloud button speaks once, and a check box lets the game read every scene for players without a screen reader. Text is large, and the focused control has a thick outline. Recorded forest ambience and effects are optional, off by default, and have a volume control. Sound is not required to play. Text is selectable, controls have visible labels, and incorrect answers can be retried without losing progress.
+
+Tests: `python3 test_minigames.py` (desktop games), `node test_minigames_web.js` (web games) and `node test_web_game.js` (plays the whole web version).
+
+## Sound credits
+
+Recorded bird and wind ambience, forest footsteps, a creaking cottage door, and a creature roar are bundled with the game. The first three recordings are public domain; the roar is CC BY-SA 4.0. See [audio credits](assets/audio/README.md) for creators, source pages, and license details.
+
+## Characters and licensing
+
+Tweety Bird, Bugs Bunny and Daffy Duck appear as text-only story cameos. Their names and characters belong to Warner Bros. Entertainment Inc.; this independent fan-made game is not affiliated with or endorsed by Warner Bros. The GNU GPL covers this game's original code, not third-party character rights.
+
+## License
+
+Copyright (C) 2026 Carol. This program is free software under the GNU General Public License, version 3 or (at your option) any later version. See `LICENSE`.
