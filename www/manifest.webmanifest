@@ -1,0 +1,10 @@
+{
+  "name": "The Gypsy Princess Rescue",
+  "short_name": "Princess Rescue",
+  "description": "An accessible story adventure in an enchanted 1600s realm.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#fffdf8",
+  "theme_color": "#24183b",
+  "icons": []
+}

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#24183b">
+  <meta name="description" content="An accessible story adventure in an enchanted 1600s realm, with twenty mini games.">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="style.css">
+  <title>The Gypsy Princess Rescue</title>
+</head>
+<body>
+  <main id="game" class="game" aria-labelledby="game-title">
+    <header>
+      <h1 id="game-title">The Gypsy Princess Rescue</h1>
+      <p id="status" role="status" aria-live="polite"></p>
+    </header>
+    <section aria-labelledby="scene-title" class="scene">
+      <h2 id="scene-title" class="visually-hidden">Story and game instructions</h2>
+      <p id="story" tabindex="0"></p>
+    </section>
+    <nav id="choices" aria-label="Game choices"></nav>
+    <fieldset class="sound-controls">
+      <legend>Sound</legend>
+      <label><input id="sounds-enabled" type="checkbox"> Play ambience and effects (off by default)</label>
+      <label for="volume">Sound volume</label>
+      <input id="volume" type="range" min="0" max="100" value="35">
+    </fieldset>
+    <fieldset class="sound-controls">
+      <legend>Voice</legend>
+      <label><input id="voice-enabled" type="checkbox"> Game reads every new scene (for play without a screen reader)</label>
+    </fieldset>
+    <div class="utilities">
+      <button id="read-aloud" type="button">Read story aloud</button>
+      <button id="stop-speaking" type="button">Stop speaking</button>
+    </div>
+    <p class="help">Keyboard: Tab and Shift+Tab move between the story and the choices. Enter or Space selects. Number keys pick a choice. Press F1 for help. The game works with a screen reader and does not require sound.</p>
+  </main>
+  <script src="minigames.js"></script>
+  <script src="game.js"></script>
+  <script>
+    if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+      window.addEventListener('load', () => navigator.serviceWorker.register('service-worker.js'));
+    }
+  </script>
+</body>
+</html>

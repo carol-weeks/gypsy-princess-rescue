@@ -1,0 +1,29 @@
+:root {
+  color-scheme: light;
+  --ink: #20172c;
+  --paper: #fffdf8;
+  --plum: #382455;
+  --focus: #005fcc;
+  font-family: system-ui, "Atkinson Hyperlegible", sans-serif;
+  font-size: 1.15rem;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: #eee9f4; color: var(--ink); line-height: 1.6; }
+.game { width: min(56rem, 100%); min-height: 100vh; margin: auto; padding: clamp(1rem, 4vw, 2.5rem); background: var(--paper); }
+h1 { margin: 0 0 .5rem; color: var(--plum); font-size: clamp(1.8rem, 5vw, 2.7rem); line-height: 1.2; }
+#status { min-height: 3em; font-weight: 700; }
+.scene { min-height: 10rem; margin: 1rem 0; padding: 1rem; border: 2px solid var(--plum); border-radius: .5rem; }
+#story { margin: 0; }
+#choices { display: grid; gap: .65rem; max-height: 42vh; overflow: auto; padding: .15rem; }
+button { min-height: 3.1rem; padding: .7rem 1rem; border: 2px solid var(--plum); border-radius: .45rem; background: #fff; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+button:hover { background: #eee5fa; }
+button:focus-visible, #story:focus-visible { outline: 4px solid var(--focus); outline-offset: 3px; }
+.utilities { display: flex; flex-wrap: wrap; gap: .65rem; margin-top: 1rem; }
+.sound-controls { display: grid; gap: .5rem; margin: 1rem 0 0; border: 1px solid var(--plum); border-radius: .45rem; }
+.sound-controls input[type="checkbox"], .sound-controls input[type="range"] { min-width: 1.4rem; min-height: 1.4rem; accent-color: var(--plum); }
+.sound-controls input[type="range"] { width: min(100%, 24rem); }
+.help { font-size: .95rem; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+@media (prefers-contrast: more) { :root { --ink: #000; --paper: #fff; --plum: #14002c; } button { border-width: 3px; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; } }
+#story { white-space: pre-line; }
