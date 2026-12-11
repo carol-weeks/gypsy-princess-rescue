@@ -165,24 +165,36 @@ function stopSpeaking() {
   if ("speechSynthesis" in window) speechSynthesis.cancel();
 }
 
-const state = {stage: "intro", gate: 0, question: 0, steps: 0, age: 18, journal: [], returnStage: "intro", mini: null, miniIndex: 0};
+const state = {stage: "intro", place: "start", gate: 0, question: 0, steps: 0, age: 18, journal: [], rescued: false, finished: false,
+  returnStage: "intro", mini: null, miniIndex: 0, player: null, passwordTries: 0};
+let best = {};
 let currentText = "";
-
-function loadBest() {
-  try { return JSON.parse(localStorage.getItem("gypsy-princess-rescue-best") || "{}") || {}; } catch (e) { return {}; }
-}
-const best = loadBest();
-function saveBest() { try { localStorage.setItem("gypsy-princess-rescue-best", JSON.stringify(best)); } catch (e) { /* private mode */ } }
+let formInputs = [];
 const totalStars = () => Object.values(best).reduce((a, b) => a + b, 0);
 const starsText = n => !n ? "no stars yet" : `${n} star${n === 1 ? "" : "s"}`;
 
 /* Show one scene. Focus moves to the story so a screen reader reads it at once;
    Tab then reaches the numbered choices. */
-function screen(message, line, buttons) {
+function screen(message, line, buttons, fields = []) {
   currentText = line;
   statusEl.textContent = message;
   story.textContent = line;
   choices.replaceChildren();
+  formInputs = fields.map(([labelText, secret], i) => {
+    const input = document.createElement("input");
+    input.id = `form-field-${i}`;
+    input.type = secret ? "password" : "text";
+    input.autocomplete = secret ? "current-password" : "username";
+    input.setAttribute("aria-describedby", "story");
+    const label = document.createElement("label");
+    label.htmlFor = input.id;
+    label.textContent = labelText;
+    input.addEventListener("keydown", event => {
+      if (event.key === "Enter") { event.preventDefault(); const first = choices.querySelector("button"); if (first) first.click(); }
+    });
+    choices.append(label, input);
+    return input;
+  });
   buttons.forEach(([label, action], i) => {
     const button = document.createElement("button");
     button.type = "button";
@@ -190,9 +202,11 @@ function screen(message, line, buttons) {
     button.addEventListener("click", action);
     choices.append(button);
   });
-  story.focus();
+  if (formInputs.length) formInputs[0].focus();
+  else story.focus();
   if (typeof window.scrollTo === "function") window.scrollTo(0, 0);
   say(`${message} ${line}`);
+  autosave();
 }
 
 soundToggle.addEventListener("change", () => {
@@ -208,13 +222,22 @@ volumeControl.addEventListener("input", () => {
 
 function intro() {
   state.stage = "intro";
-  screen("Alternate realm, 1600s. Tab moves; Enter or Space chooses; number keys pick a choice. F1 help, F2 back to the story, Escape stops the computer voice.",
-    STORY.intro, [["Begin the adventure", startRoute], ["Play the twenty mini games", openGames]]);
+  const who = state.player ? `Signed in as ${state.player}; your progress saves by itself.`
+    : "Playing as a guest; progress is not saved. Choose Sign in and save progress to keep it.";
+  const buttons = hasStory()
+    ? [["Continue my story", continueStory], ["Start a new story (replaces the story in progress)", newStory]]
+    : [["Begin the adventure", startRoute]];
+  buttons.push(["Play the twenty mini games", openGames],
+    [state.player ? `Player: ${state.player}. Save, switch player or sign out` : "Sign in and save progress", accountMenu],
+    ["Scoreboard", () => scoreboard(intro)], ["Instruction manual", () => manualContents(intro)]);
+  screen(`Alternate realm, 1600s. Tab moves; Enter or Space chooses; number keys pick a choice. F1 help, F2 back to the story, Escape stops the computer voice. ${who}`,
+    STORY.intro, buttons);
 }
 
 function startRoute() { route(); }
 function route() {
   state.stage = "route";
+  state.place = "route";
   if (!soundPlayer.enabled || state.gate < 1) soundPlayer.stopAmbience();
   else { if (!soundPlayer.ambience) soundPlayer.play("forest", true); soundPlayer.play("footsteps"); }
   const buttons = [];
@@ -231,6 +254,7 @@ function askGate(before) {
   const [statement, answer] = qs[state.question];
   if (state.question === 0 && !before) soundPlayer.play(kind === "Dragon" ? "dragon" : "footsteps");
   state.answer = answer;
+  state.place = "quiz";
   screen(`Guardian ${state.gate + 1} of 4: ${name}, the ${kind.toLowerCase()}. Question ${state.question + 1} of 4.`,
     `${before}${name} blocks the path. True or false: ${statement}`,
     [["True", () => answerGate(true)], ["False", () => answerGate(false)], ["Take a break in the mini game hall", openGames]]);
@@ -242,18 +266,22 @@ function answerGate(answer) {
   const name = STORY.gates[state.gate][0];
   state.gate++;
   state.stage = "gate_done";
+  state.place = "route";
   screen(`Guardian passed. Guardians passed: ${state.gate} of 4.`, `Correct. ${name} bows and opens the path. You have moved one step closer to the cottage.`,
     [["Continue along the path", route]]);
 }
 
 function rescue() {
   state.stage = "rescue";
+  state.place = "rescue";
+  state.rescued = true;
   soundPlayer.stopAmbience();
   soundPlayer.play("door");
   screen("Cottage reached. Marigold is safe and free to choose what happens next.", STORY.rescue, [["Begin life after the rescue", life]]);
 }
 function life() {
   state.stage = "life";
+  state.place = "life";
   const buttons = state.age >= 100 ? [["Finish this life's story", ending]]
     : STORY.life.map(([label, outcome]) => [label, () => lifeChoice(label, outcome)]);
   buttons.push(["Play the mini games", openGames]);
@@ -267,6 +295,8 @@ function lifeChoice(label, outcome) {
 }
 function ending() {
   state.stage = "ending";
+  state.place = "ending";
+  state.finished = true;
   screen(`The end of your life story. Age ${state.age}. Chapters recorded: ${state.journal.length}.`, endingText(),
     [["Read my journal", readJournal], ["Start a new story", reset], ["Play the mini games", openGames]]);
 }
@@ -274,22 +304,22 @@ function readJournal() {
   screen("Your journal.", state.journal.join(" ") || "No chapters were recorded.", [["Return to the ending", ending]]);
 }
 function reset() {
-  Object.assign(state, {stage: "intro", gate: 0, question: 0, steps: 0, age: 18, journal: [], returnStage: "intro", mini: null});
+  clearStory();
   intro();
 }
 
 /* ----- mini games ----- */
 function openGames() {
-  if (!state.stage.startsWith("mini")) state.returnStage = state.stage;
+  if (!state.stage.startsWith("mini")) state.returnStage = ["route", "quiz", "gate_done", "life", "ending"].includes(state.stage) ? state.stage : "intro";
   gameMenu();
 }
 function gameMenu() {
   state.stage = "mini_menu";
   state.mini = null;
   const buttons = MINI_GAMES.map((G, i) => [`${G.title}. ${G.kind}. Best: ${starsText(best[G.key] || 0)}.`, () => playGame(i)]);
-  buttons.push(["Return to the story", returnFromGames]);
+  buttons.push(["Scoreboard", () => scoreboard(gameMenu)], ["Instruction manual", () => manualContents(gameMenu)], ["Return to the story", returnFromGames]);
   screen(`Mini game hall. Stars collected: ${totalStars()} of 60.`,
-    "Welcome to the mini game hall. There are twenty different games: memory, numbers, words, mazes, strategy, luck and logic. Each game can earn up to three stars, and your best result is saved. Choose a game. The last choice returns to the story.",
+    "Welcome to the mini game hall. There are twenty different games: memory, numbers, words, mazes, strategy, luck and logic. Each game can earn up to three stars, and your best result is saved when you are signed in. Choose a game. The scoreboard, the instruction manual and the way back to the story are at the end of the list.",
     buttons);
 }
 function returnFromGames() {
@@ -308,9 +338,11 @@ function playGame(index) {
   miniTurn(`${G.title}. ${G.rules}`);
 }
 function miniTurn(before) {
+  state.stage = "mini_game";
   const game = state.mini, G = game.constructor;
   const buttons = game.options().map((label, i) => [label, () => miniChoose(i)]);
   buttons.push(["Hear the rules again", () => miniTurn(G.rules)]);
+  buttons.push(["Read the manual page for this game", manualForCurrentGame]);
   buttons.push(["Leave this game", gameMenu]);
   screen(`Mini game ${state.miniIndex + 1} of 20: ${G.title}.`, `${before}\n\n${game.prompt()}`, buttons);
 }
@@ -320,13 +352,263 @@ function miniChoose(i) {
   if (!game.done) return miniTurn(feedback);
   const stars = game.stars();
   let record = "";
-  if (stars > (best[G.key] || 0)) { best[G.key] = stars; saveBest(); record = " That is your new best!"; }
+  if (stars > (best[G.key] || 0)) { best[G.key] = stars; record = " That is your new best!"; }
   const index = state.miniIndex, next = (index + 1) % MINI_GAMES.length;
   state.stage = "mini_result";
   screen(`${G.title} finished. You earned ${starsText(stars)}.`,
     `${feedback}\n\nYou earned ${starsText(stars)} out of 3.${record} Stars collected in the hall: ${totalStars()} of 60.`,
     [["Play this game again", () => playGame(index)], [`Next game: ${MINI_GAMES[next].title}`, () => playGame(next)],
-     ["Choose another mini game", gameMenu], ["Return to the story", returnFromGames]]);
+     ["Choose another mini game", gameMenu], ["Scoreboard", () => scoreboard(gameMenu)], ["Return to the story", returnFromGames]]);
+}
+
+/* ----- players and saving (kept in this browser or phone only) ----- */
+const PLAYERS_KEY = "gypsy-princess-rescue-players";
+const MIN_PASSWORD = 4, MAX_NAME = 24;
+function loadPlayers() {
+  try {
+    const data = JSON.parse(localStorage.getItem(PLAYERS_KEY) || "null");
+    if (data && typeof data.players === "object") return data;
+  } catch (e) { /* broken save: start fresh */ }
+  return {version: 1, last: null, players: {}};
+}
+const playersData = loadPlayers();
+function writePlayers() {
+  try { localStorage.setItem(PLAYERS_KEY, JSON.stringify(playersData)); return true; } catch (e) { return false; }
+}
+const nowText = () => new Date().toISOString().slice(0, 19);
+const playerNames = () => Object.keys(playersData.players).sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+const findPlayer = name => playerNames().find(n => n.toLowerCase() === name.trim().toLowerCase()) || null;
+const hasPassword = name => Boolean(playersData.players[name] && playersData.players[name].hash);
+
+const hex = bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join("");
+const canHash = () => Boolean(window.crypto && crypto.subtle && window.TextEncoder);
+async function hashPassword(password, salt) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const saltBytes = new Uint8Array(salt.match(/../g).map(h => parseInt(h, 16)));
+  return hex(await crypto.subtle.deriveBits({name: "PBKDF2", hash: "SHA-256", salt: saltBytes, iterations: 200000}, key, 256));
+}
+
+function storyRank(p) {
+  if (!p) return 0;
+  let rank = p.gate || 0;
+  if (p.rescued) rank += 1 + (p.journal || []).length / 100;
+  if (p.finished) rank += 1;
+  return rank;
+}
+function storySummary(p) {
+  if (!p) return "has not started the story";
+  if (p.finished) return "finished the whole story";
+  if (p.rescued) return `rescued Marigold and is ${p.age || 18} years old`;
+  return `passed ${p.gate || 0} of 4 guardians`;
+}
+const hasStory = () => state.place !== "start" || state.steps > 0;
+function progress() {
+  return {place: state.place, gate: state.gate, question: state.question, steps: state.steps, age: state.age,
+    journal: state.journal.slice(), rescued: state.rescued, finished: state.finished};
+}
+function savePlayer() {
+  const p = state.player && playersData.players[state.player];
+  if (!p) return false;
+  p.progress = progress();
+  p.best = Object.fromEntries(Object.entries(best).filter(([, v]) => v > 0));
+  p.updated = nowText();
+  return writePlayers();
+}
+function autosave() { if (state.player) savePlayer(); }
+function clearStory() {
+  Object.assign(state, {place: "start", gate: 0, question: 0, steps: 0, age: 18, journal: [], rescued: false, finished: false});
+}
+function restore(saved) {
+  clearStory();
+  if (!saved) return;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Number(v) || 0));
+  Object.assign(state, {place: saved.place || "start", gate: clamp(saved.gate, 0, 4), question: clamp(saved.question, 0, 3),
+    steps: Number(saved.steps) || 0, age: clamp(saved.age || 18, 18, 100), journal: (saved.journal || []).map(String),
+    rescued: Boolean(saved.rescued), finished: Boolean(saved.finished)});
+}
+function continueStory() {
+  if (state.place === "quiz" && state.gate < STORY.gates.length) askGate("Welcome back. ");
+  else if (state.place === "rescue") rescue();
+  else if (state.place === "life") life();
+  else if (state.place === "ending") ending();
+  else route();
+}
+function newStory() { clearStory(); startRoute(); }
+
+/* ----- sign in ----- */
+function accountMenu() {
+  state.stage = "account";
+  if (state.player) {
+    const buttons = [["Save my progress now", saveNow]];
+    if (hasStory()) buttons.push(["Continue my story", continueStory]);
+    buttons.push(["Start a new story (keeps your mini game stars)", newStory], ["Switch to another player", () => signOut(accountMenu)],
+      ["Sign out", () => signOut(intro)], ["Back to the opening screen", intro]);
+    return screen(`Signed in as ${state.player}.`,
+      `You are signed in as ${state.player}. The game saves by itself after every step of the story and after every mini game. Where you are in the story: ${storySummary(progress())}. Mini game stars: ${totalStars()} of 60.`,
+      buttons);
+  }
+  const names = playerNames();
+  const buttons = names.map(name => [`Sign in as ${name}${hasPassword(name) ? " (password)" : ""}`, () => choosePlayer(name)]);
+  buttons.push(["Create a new player", () => newPlayerForm()], ["Back to the opening screen", intro]);
+  let text = "Sign in to save your story and mini game stars and to appear on the scoreboard. Saves stay on this device. ";
+  text += names.length ? `There ${names.length === 1 ? "is one player" : `are ${names.length} players`} here. Choose your name, or create a new player.`
+    : "Nobody has signed in here yet. Choose Create a new player.";
+  screen("Sign in and save progress.", text, buttons);
+}
+function choosePlayer(name, error = "") {
+  if (!hasPassword(name)) return finishSignIn(name, false);
+  state.stage = "account";
+  screen(`Sign in as ${name}.`, `${error}Type the password for ${name}, then press Enter or choose Sign in.`,
+    [["Sign in", () => checkPassword(name)], ["Back", accountMenu]], [["Password", true]]);
+}
+async function checkPassword(name) {
+  const p = playersData.players[name];
+  let ok = false;
+  if (canHash()) ok = (await hashPassword(formInputs[0].value, p.salt)) === p.hash;
+  if (ok) { state.passwordTries = 0; return finishSignIn(name, false); }
+  if (!canHash()) return choosePlayer(name, "Passwords cannot be checked in this browser. ");
+  state.passwordTries++;
+  if (state.passwordTries >= 5) {
+    state.passwordTries = 0;
+    accountMenu();
+    statusEl.textContent = "That password was wrong five times. Please ask the player to sign in.";
+    return;
+  }
+  choosePlayer(name, "That password is not right. Please try again. ");
+}
+function newPlayerForm(error = "", name = "") {
+  state.stage = "account";
+  screen("Create a new player.",
+    `${error}Type your name. A password is optional: leave both password boxes empty for none, or use at least ${MIN_PASSWORD} characters. Then choose Create player.`,
+    [["Create player", createPlayer], ["Back", accountMenu]], [["Your name", false], ["Password (optional)", true], ["Password again", true]]);
+  formInputs[0].value = name;
+}
+function validateNew(name, password, again) {
+  name = name.trim();
+  if (!name) return "Please type a name.";
+  if (name.length > MAX_NAME) return `A name can have at most ${MAX_NAME} characters.`;
+  if (findPlayer(name)) return `There is already a player called ${findPlayer(name)}. Choose that name in the list, or pick another name.`;
+  if (password || again) {
+    if (!canHash()) return "Passwords cannot be used in this browser. Leave both password boxes empty.";
+    if (password.length < MIN_PASSWORD) return `A password needs at least ${MIN_PASSWORD} characters, or leave both password boxes empty.`;
+    if (password !== again) return "The two passwords are not the same. Please type them again.";
+  }
+  return null;
+}
+async function createPlayer() {
+  const [name, password, again] = formInputs.map(i => i.value);
+  const error = validateNew(name, password, again);
+  if (error) return newPlayerForm(error + " ", name);
+  const clean = name.trim();
+  const player = {created: nowText(), updated: nowText(), progress: null, best: {}};
+  if (password) {
+    player.salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+    player.hash = await hashPassword(password, player.salt);
+  }
+  playersData.players[clean] = player;
+  writePlayers();
+  finishSignIn(clean, true);
+}
+function finishSignIn(name, isNew) {
+  const p = playersData.players[name];
+  state.player = name;
+  playersData.last = name;
+  let kept = "";
+  if (p.progress && (p.progress.place !== "start" || p.progress.steps)) { restore(p.progress); kept = "Your saved story is loaded."; }
+  else if (hasStory()) kept = "The story you were playing will now be saved for you.";
+  // Stars earned as a guest carry over only into a brand-new player.
+  if (!isNew) best = {};
+  for (const [key, stars] of Object.entries(p.best || {})) best[key] = Math.max(stars, best[key] || 0);
+  writePlayers();
+  const buttons = hasStory()
+    ? [["Continue my story", continueStory], ["Start a new story (keeps your mini game stars)", newStory]]
+    : [["Begin the adventure", startRoute]];
+  buttons.push(["Play the twenty mini games", openGames], ["Scoreboard", () => scoreboard(intro)], ["Back to the opening screen", intro]);
+  screen(`Signed in as ${name}.`,
+    `${isNew ? `Welcome, ${name}! Your player is ready.` : `Welcome back, ${name}!`} ${kept} Where you are in the story: ${storySummary(progress())}. Mini game stars: ${totalStars()} of 60. From now on the game saves by itself.`,
+    buttons);
+}
+function saveNow() {
+  const ok = savePlayer();
+  accountMenu();
+  statusEl.textContent = ok ? "Saved." : "Sorry, the game could not save on this device.";
+}
+function signOut(then) {
+  savePlayer();
+  state.player = null;
+  best = {};
+  clearStory();
+  (then || intro)();
+}
+
+/* ----- scoreboard ----- */
+let boardBack = intro;
+function overallRows() {
+  return Object.entries(playersData.players).map(([name, p]) => {
+    const total = Object.values(p.best || {}).reduce((a, b) => a + b, 0);
+    return [name, total, storyRank(p.progress), storySummary(p.progress)];
+  }).sort((a, b) => b[1] - a[1] || b[2] - a[2] || a[0].toLowerCase().localeCompare(b[0].toLowerCase()));
+}
+function gameRows(key) {
+  return Object.entries(playersData.players).map(([name, p]) => [name, (p.best || {})[key] || 0])
+    .filter(r => r[1] > 0).sort((a, b) => b[1] - a[1] || a[0].toLowerCase().localeCompare(b[0].toLowerCase()));
+}
+function scoreboard(back) {
+  state.stage = "scoreboard";
+  boardBack = back;
+  const rows = overallRows();
+  let text = rows.length
+    ? "Top players overall, by mini game stars and then by how far they got in the story.\n" +
+      rows.slice(0, 10).map(([name, total, , summary], i) => `${i + 1}. ${name}: ${starsText(total)} of 60, ${summary}.`).join("\n")
+    : "Nobody is on the scoreboard yet. Sign in and play to get on it.";
+  if (!state.player) text += "\n\nYou are playing as a guest, so your scores are not on the board.";
+  const buttons = MINI_GAMES.map((G, i) => [`Scoreboard for ${G.title}`, () => gameBoard(i)]);
+  buttons.push(["Back", back]);
+  screen(`Scoreboard. ${rows.length} player${rows.length === 1 ? "" : "s"} on this device.`, text, buttons);
+}
+function gameBoard(index) {
+  const G = MINI_GAMES[index], rows = gameRows(G.key), next = (index + 1) % MINI_GAMES.length;
+  const text = rows.length ? `Best players in ${G.title}.\n` + rows.slice(0, 10).map(([name, stars], i) => `${i + 1}. ${name}: ${starsText(stars)}.`).join("\n")
+    : `Nobody has earned a star in ${G.title} yet.`;
+  screen(`Scoreboard for ${G.title}.`, text,
+    [[`Next: ${MINI_GAMES[next].title}`, () => gameBoard(next)], [`Play ${G.title}`, () => playFromBoard(index)],
+     ["Back to the scoreboard", () => scoreboard(boardBack)]]);
+}
+function playFromBoard(index) {
+  if (!state.stage.startsWith("mini")) state.returnStage = state.place !== "start" ? state.place : "intro";
+  playGame(index);
+}
+
+/* ----- instruction manual ----- */
+let manualBack = intro;
+function manualPages() {
+  const pages = MANUAL.chapters.map(c => [c.title, c.text]);
+  MINI_GAMES.forEach((G, i) => {
+    const g = MANUAL.games[G.key];
+    pages.push([`Mini game ${i + 1}: ${G.title}`, `${G.title}. ${G.kind}.\n\nHow to play: ${g.how}\n\nStars: ${g.stars}\n\nTip: ${g.tip}`]);
+  });
+  return pages;
+}
+function manualContents(back) {
+  state.stage = "manual";
+  manualBack = back;
+  const pages = manualPages();
+  const buttons = pages.map(([title], i) => [title, () => manualPage(i)]);
+  buttons.push(["Close the manual", back]);
+  screen("Instruction manual: contents.",
+    `The manual has ${pages.length} pages: five about the game, then one for each of the twenty mini games. Choose a page. On every page you can go to the next or previous page, back to these contents, or close the manual.`,
+    buttons);
+}
+function manualPage(index) {
+  state.stage = "manual";
+  const pages = manualPages(), n = pages.length, [title, text] = pages[index];
+  screen(`Instruction manual, page ${index + 1} of ${n}: ${title}.`, text,
+    [["Next page", () => manualPage((index + 1) % n)], ["Previous page", () => manualPage((index + n - 1) % n)],
+     ["Manual contents", () => manualContents(manualBack)], ["Close the manual", () => manualBack()]]);
+}
+function manualForCurrentGame() {
+  manualBack = () => miniTurn("Back to the game.");
+  manualPage(MANUAL.chapters.length + state.miniIndex);
 }
 
 /* ----- keyboard ----- */

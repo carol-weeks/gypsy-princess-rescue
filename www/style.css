@@ -27,3 +27,6 @@ button:focus-visible, #story:focus-visible { outline: 4px solid var(--focus); ou
 @media (prefers-contrast: more) { :root { --ink: #000; --paper: #fff; --plum: #14002c; } button { border-width: 3px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; } }
 #story { white-space: pre-line; }
+#choices label { display: block; margin-top: .6rem; font-weight: 600; }
+#choices input { display: block; width: 100%; max-width: 28rem; min-height: 3rem; padding: .5rem .7rem; font: inherit; border: 2px solid var(--plum); border-radius: .45rem; }
+#choices input:focus-visible { outline: 4px solid var(--focus); outline-offset: 3px; }

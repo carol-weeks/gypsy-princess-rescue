@@ -12,7 +12,7 @@ It is the same story and the same twenty mini games as the Linux and Android ver
 - The game does not talk over your screen reader. Read story aloud speaks once. The Voice check box lets the game read every scene for players without a screen reader.
 - Optional recorded ambience and effects are off by default. Turn them on and set the volume in the Sound section.
 
-Best mini game stars are saved in the browser.
+Choose Sign in and save progress to keep your story and stars; the game then saves by itself, and Continue my story takes you back to the same place. The Scoreboard ranks everyone who plays in that browser, and the Instruction manual explains the story and every mini game. Saves stay in the browser on this computer.
 
 For an installable browser app, host the `www` folder on a secure HTTPS web server, open it in Edge or Chrome, and choose Install app from the browser menu.
 
