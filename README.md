@@ -2,9 +2,19 @@
 
 An accessible story adventure set in an enchanted 1600s realm. Navigate the dungeon, castle archive, forest and corn maze; answer four true or false questions for each of two dragons and two ogres; then help Marigold leave the vine-covered cottage. Visit the hall of twenty mini games from the opening screen or at any point on the journey. Afterward, make choices across a full life in the realm.
 
+## Sign in, save progress and the scoreboard
+
+Choose **Sign in and save progress** on the opening screen. Pick your name or create a new player; a password is optional and is stored only as a salted PBKDF2 hash. While you are signed in the game saves by itself after every step of the story and every mini game, and **Continue my story** takes you back to the same place, even the same guardian question. Guests can play without saving.
+
+The **Scoreboard** ranks every player on the same computer or phone: overall by mini game stars (out of 60) and story progress, and separately for each of the twenty games. Saves stay on the device. Linux keeps them in `~/.local/share/gypsy-princess-rescue/players.json`; Windows and Android keep them in browser storage.
+
+## Instruction manual
+
+Choose **Instruction manual** on the opening screen or in the mini game hall. Its 25 pages explain the story, the keys and screen readers, signing in, the scoreboard, the mini game hall, and every one of the twenty games: how to play, how to earn stars, and a tip. While playing a mini game, choose **Read the manual page for this game**. The manual text is in `www/manual.js`, shared by every version.
+
 ## The twenty mini games
 
-Each game has its own rules, new puzzles every time, and up to three stars. Your best stars are saved in `~/.local/share/gypsy-princess-rescue`.
+Each game has its own rules, new puzzles every time, and up to three stars. Your best stars are saved when you are signed in.
 
 1. Tweety's Echo: remember a growing list of sounds.
 2. Bugs Bunny's Carrot Count: adding and taking away.
@@ -59,7 +69,7 @@ The APK is `mobile/android/build/GypsyPrincessRescue-debug.apk`. It is signed wi
 
 Use Tab and Shift+Tab to move between the story and the choices, then Enter or Space to choose. Number keys 1 to 9 and 0 pick choices 1 to 10. After every choice, keyboard focus moves to the new story text so a screen reader reads it at once. F1 gives keyboard help, F2 returns to the story, and Escape stops the computer voice. The game works with Orca, Linda and other GTK screen readers. It does not talk over your screen reader: the Read story aloud button speaks once, and a check box lets the game read every scene for players without a screen reader. Text is large, and the focused control has a thick outline. Recorded forest ambience and effects are optional, off by default, and have a volume control. Sound is not required to play. Text is selectable, controls have visible labels, and incorrect answers can be retried without losing progress.
 
-Tests: `python3 test_minigames.py` (desktop games), `node test_minigames_web.js` (web games) and `node test_web_game.js` (plays the whole web version).
+Tests: `python3 test_minigames.py` (desktop games), `python3 test_profiles.py` (players and saving), `nix-build && ./test_gui.sh` (plays the GTK3 window on a hidden screen, safe with a screen reader running), `node test_minigames_web.js` (web games) and `node test_web_game.js` (plays the whole web version).
 
 ## Sound credits
 

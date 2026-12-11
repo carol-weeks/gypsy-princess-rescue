@@ -23,10 +23,22 @@ except (ImportError, ValueError):
     Gst = None
 
 import minigames
+import profiles
 
 SAVE_DIR = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"),
                         "gypsy-princess-rescue")
-SAVE_FILE = os.path.join(SAVE_DIR, "minigames.json")
+PLAYERS_FILE = os.path.join(SAVE_DIR, "players.json")
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def load_manual():
+    """The manual lives in www/manual.js so every version shares one copy."""
+    with open(os.path.join(HERE, "www", "manual.js"), encoding="utf-8") as f:
+        text = f.read()
+    return json.loads(text[text.index("{"):text.rindex("}") + 1])
+
+
+MANUAL = load_manual()
 
 CSS = b"""
 window, label, button { font-size: 15pt; }
@@ -64,6 +76,9 @@ GATES = [
         ("A castle moat is often filled with water.", True),
     ]),
 ]
+
+STORY_INTRO = "It is the year 1648 in the enchanted realm of Bellflower. Queen Sweetpea and King Teddy Bear rule from a moonlit castle. Ogres have crossed the forest, dragons circle the hills, and the roads have become dangerous. Tweety Bird, the little canary, has carried a message from Marigold, an eighteen-year-old scholar held in a cottage behind a maze of vines and corn. Marigold asks for help escaping, and says she will choose her own future once she is free. The royal court promises the rescuing knight a chance to court her, if she wishes. Your journey runs through a dungeon, a castle archive, the forest maze, and four guardian gates. Answer four true or false questions at every dragon and ogre gate. Each correct answer brings you closer to the cottage. You can begin a whole life after the rescue."
+
 
 class SoundPlayer:
     """Optional GStreamer playback; sound starts only after user opt-in."""
@@ -152,7 +167,14 @@ class RealmGame:
         self.mini_return_stage = "intro"
         self.mini = None
         self.mini_index = 0
-        self.best = self.load_best()
+        self.place = "start"
+        self.rescued = False
+        self.finished = False
+        self.best = {}
+        self.profiles = profiles.Profiles(PLAYERS_FILE)
+        self.player = None
+        self.password_tries = 0
+        self.form_entries = []
         self.sound_player = SoundPlayer()
         self.choice_buttons = []
 
@@ -242,24 +264,6 @@ class RealmGame:
         self.sound_player.stop_all()
         Gtk.main_quit()
 
-    def load_best(self):
-        try:
-            with open(SAVE_FILE) as f:
-                data = json.load(f)
-            return {k: int(v) for k, v in data.get("best_stars", {}).items()}
-        except (OSError, ValueError, AttributeError):
-            return {}
-
-    def save_best(self):
-        try:
-            os.makedirs(SAVE_DIR, exist_ok=True)
-            tmp = SAVE_FILE + ".tmp"
-            with open(tmp, "w") as f:
-                json.dump({"best_stars": self.best}, f, indent=1)
-            os.replace(tmp, SAVE_FILE)
-        except OSError:
-            pass
-
     def speak(self, text, force=False):
         """Use the computer voice only when asked, so it never talks over a screen reader."""
         if not (force or self.voice_toggle.get_active()):
@@ -273,7 +277,7 @@ class RealmGame:
             pass
         return False
 
-    def show(self, status, text, choices):
+    def show(self, status, text, choices, fields=()):
         """Show one scene: a status line, the story text and numbered choice buttons.
 
         Focus moves to the story so a screen reader reads the new scene at once;
@@ -287,6 +291,21 @@ class RealmGame:
             self.choices.remove(child)
             child.destroy()
         self.choice_buttons = []
+        self.form_entries = []
+        for label_text, secret in fields:
+            entry = Gtk.Entry()
+            entry.set_activates_default(False)
+            if secret:
+                entry.set_visibility(False)
+                entry.set_input_purpose(Gtk.InputPurpose.PASSWORD)
+            label = Gtk.Label.new_with_mnemonic(label_text)
+            label.set_xalign(0)
+            label.set_mnemonic_widget(entry)
+            self.name_of(entry, label_text.replace("_", ""))
+            entry.connect("activate", lambda *_: self.choice_buttons and self.choice_buttons[0].clicked())
+            self.choices.pack_start(label, False, False, 0)
+            self.choices.pack_start(entry, False, False, 0)
+            self.form_entries.append(entry)
         for number, (label, callback) in enumerate(choices, start=1):
             shown = f"{number}. {label}" if number <= 10 else label
             b = Gtk.Button(label=shown)
@@ -300,7 +319,13 @@ class RealmGame:
         self.choices_scroll.get_vadjustment().set_value(0)
         self.story.grab_focus()
         self.story.select_region(0, 0)
+        if self.form_entries:
+            acc = self.form_entries[0].get_accessible()
+            if acc is not None:
+                acc.set_description(f"{status} {text}")
+            self.form_entries[0].grab_focus()
         self.speak(f"{status} {text}")
+        self.autosave()
 
     def toggle_sounds(self, button):
         self.sound_player.enabled = button.get_active()
@@ -323,12 +348,23 @@ class RealmGame:
     # ----- story ---------------------------------------------------------
     def render_intro(self):
         self.stage = "intro"
+        who = (f"Signed in as {self.player}; your progress saves by itself."
+               if self.player else "Playing as a guest; progress is not saved. Choose Sign in and save progress to keep it.")
+        choices = []
+        if self.has_story():
+            choices.append(("Continue my story", self.continue_story))
+            choices.append(("Start a new story (replaces the story in progress)", self.new_story))
+        else:
+            choices.append(("Begin the adventure", self.start))
+        choices += [("Play the twenty mini games", self.open_mini_games),
+                    (f"Player: {self.player}. Save, switch player or sign out" if self.player
+                     else "Sign in and save progress", self.account_menu),
+                    ("Scoreboard", lambda: self.scoreboard(self.render_intro)),
+                    ("Instruction manual", lambda: self.manual_contents(self.render_intro))]
         self.show(
             "Alternate realm, 1600s. Tab moves; Enter or Space chooses; number keys pick a choice. "
-            "F1 help, F2 back to the story text, Escape stops the computer voice.",
-            "It is the year 1648 in the enchanted realm of Bellflower. Queen Sweetpea and King Teddy Bear rule from a moonlit castle. Ogres have crossed the forest, dragons circle the hills, and the roads have become dangerous. Tweety Bird, the little canary, has carried a message from Marigold, an eighteen-year-old scholar held in a cottage behind a maze of vines and corn. Marigold asks for help escaping, and says she will choose her own future once she is free. The royal court promises the rescuing knight a chance to court her, if she wishes. Your journey runs through a dungeon, a castle archive, the forest maze, and four guardian gates. Answer four true or false questions at every dragon and ogre gate. Each correct answer brings you closer to the cottage. You can begin a whole life after the rescue.",
-            [("Begin the adventure", self.start),
-             ("Play the twenty mini games", self.open_mini_games)])
+            "F1 help, F2 back to the story text, Escape stops the computer voice. " + who,
+            STORY_INTRO, choices)
 
     def start(self):
         self.stage = "route"
@@ -336,6 +372,7 @@ class RealmGame:
 
     def route_scene(self):
         self.stage = "route"
+        self.place = "route"
         self.sync_sounds_for_route()
         scenes = [
             "The castle scribe gives you a lantern, a compass, and a map. Tweety Bird perches on your shoulder and chirps the route: descend through the dungeon, cross the fern forest, then follow the maze to Marigold's cottage.",
@@ -365,6 +402,7 @@ class RealmGame:
         if self.question == 0 and not before:
             self.sound_player.play("dragon" if kind == "Dragon" else "footsteps")
         self.correct_answer = answer
+        self.place = "quiz"
         self.show(f"Guardian {self.gate + 1} of 4: {name}, the {kind.lower()}. Question {self.question + 1} of 4.",
                   f"{before}{name} blocks the path. True or false: {statement}",
                   [("True", lambda: self.answer(True)), ("False", lambda: self.answer(False)),
@@ -382,12 +420,15 @@ class RealmGame:
         name = GATES[self.gate][0]
         self.gate += 1
         self.stage = "gate_done"
+        self.place = "route"
         self.show(f"Guardian passed. Guardians passed: {self.gate} of 4.",
                   f"Correct. {name} bows and opens the path. You have moved one step closer to the cottage.",
                   [("Continue along the path", self.route_scene)])
 
     def rescue_scene(self):
         self.stage = "rescue"
+        self.place = "rescue"
+        self.rescued = True
         self.sound_player.stop_ambience()
         self.sound_player.play("door")
         self.show("Cottage reached. Marigold is safe and free to choose what happens next.",
@@ -396,6 +437,7 @@ class RealmGame:
 
     def life_scene(self):
         self.stage = "life"
+        self.place = "life"
         options = [
             ("Travel the realm with Marigold and Tweety", "You and Marigold explore the realm as friends and companions. She studies its plants, and Tweety guides you through the woods."),
             ("Build a home near the castle", "You build a welcoming home. Bugs Bunny visits with garden vegetables, and Daffy Duck tells a very long story at supper."),
@@ -419,6 +461,8 @@ class RealmGame:
 
     def ending(self):
         self.stage = "ending"
+        self.place = "ending"
+        self.finished = True
         self.show(f"The end of your life story. Age {self.years}. Chapters recorded: {len(self.journal)}.",
                   f"You have lived a full life in Bellflower. At {self.years}, you look back on {len(self.journal)} chapters. The realm remembers the day the cottage gates opened, and Marigold's books and gardens flourish for generations. Thank you for playing The Gypsy Princess Rescue. Press Start a new story to play again, or Read my journal to hear your life chapters.",
                   [("Read my journal", self.read_journal), ("Start a new story", self.reset),
@@ -429,13 +473,247 @@ class RealmGame:
                   [("Return to the ending", self.ending)])
 
     def reset(self):
-        self.gate, self.question, self.steps, self.years, self.journal = 0, 0, 0, 18, []
+        self.clear_story()
         self.render_intro()
+
+    # ----- saving --------------------------------------------------------
+    def has_story(self):
+        return self.place != "start" or self.steps > 0
+
+    def progress(self):
+        return {"place": self.place, "gate": self.gate, "question": self.question, "steps": self.steps,
+                "years": self.years, "journal": list(self.journal), "rescued": self.rescued,
+                "finished": self.finished}
+
+    def autosave(self):
+        if self.player:
+            self.profiles.save(self.player, self.progress(), self.best)
+
+    def clear_story(self):
+        self.place, self.gate, self.question, self.steps = "start", 0, 0, 0
+        self.years, self.journal, self.rescued, self.finished = 18, [], False, False
+
+    def restore(self, saved):
+        self.clear_story()
+        if not saved:
+            return
+        self.place = saved.get("place", "start")
+        self.gate = max(0, min(4, int(saved.get("gate", 0))))
+        self.question = max(0, min(3, int(saved.get("question", 0))))
+        self.steps = int(saved.get("steps", 0))
+        self.years = max(18, min(100, int(saved.get("years", 18))))
+        self.journal = [str(j) for j in saved.get("journal", [])]
+        self.rescued = bool(saved.get("rescued"))
+        self.finished = bool(saved.get("finished"))
+
+    def continue_story(self):
+        place = self.place
+        if place == "quiz" and self.gate < len(GATES):
+            self.ask_question("Welcome back. ")
+        elif place == "rescue":
+            self.rescue_scene()
+        elif place == "life":
+            self.life_scene()
+        elif place == "ending":
+            self.ending()
+        else:
+            self.route_scene()
+
+    def new_story(self):
+        self.clear_story()
+        self.start()
+
+    # ----- sign in -------------------------------------------------------
+    def account_menu(self):
+        self.stage = "account"
+        if self.player:
+            choices = [("Save my progress now", self.save_now)]
+            if self.has_story():
+                choices.append(("Continue my story", self.continue_story))
+            choices += [("Start a new story (keeps your mini game stars)", self.new_story),
+                        ("Switch to another player", self.sign_out_then_choose),
+                        ("Sign out", self.sign_out),
+                        ("Back to the opening screen", self.render_intro)]
+            self.show(f"Signed in as {self.player}.",
+                      f"You are signed in as {self.player}. The game saves by itself after every step of the "
+                      "story and after every mini game. Where you are in the story: "
+                      f"{profiles.story_summary(self.progress())}. Mini game stars: {sum(self.best.values())} of 60.",
+                      choices)
+            return
+        names = self.profiles.names()
+        choices = [(f"Sign in as {name}" + (" (password)" if self.profiles.has_password(name) else ""),
+                    lambda n=name: self.choose_player(n)) for name in names]
+        choices += [("Create a new player", self.new_player_form),
+                    ("Back to the opening screen", self.render_intro)]
+        text = ("Sign in to save your story and mini game stars and to appear on the scoreboard. "
+                "Saves stay on this computer. ")
+        text += (f"There {'is one player' if len(names) == 1 else f'are {len(names)} players'} here. Choose your name, "
+                 "or create a new player." if names else "Nobody has signed in here yet. Choose Create a new player.")
+        self.show("Sign in and save progress.", text, choices)
+
+    def choose_player(self, name, error=""):
+        if not self.profiles.has_password(name):
+            self.finish_sign_in(name)
+            return
+        self.stage = "account"
+        self.show(f"Sign in as {name}.",
+                  f"{error}Type the password for {name}, then press Enter or choose Sign in.",
+                  [("Sign in", lambda: self.check_password(name)), ("Back", self.account_menu)],
+                  fields=[("_Password", True)])
+        self.form_entries[0].grab_focus()
+
+    def check_password(self, name):
+        if self.profiles.check(name, self.form_entries[0].get_text()):
+            self.password_tries = 0
+            self.finish_sign_in(name)
+            return
+        self.password_tries += 1
+        if self.password_tries >= 5:
+            self.password_tries = 0
+            self.account_menu()
+            self.status.set_text("That password was wrong five times. Please ask the player to sign in.")
+            return
+        self.choose_player(name, "That password is not right. Please try again. ")
+
+    def new_player_form(self, error="", name=""):
+        self.stage = "account"
+        self.show("Create a new player.",
+                  f"{error}Type your name. A password is optional: leave both password boxes empty for none, or "
+                  f"use at least {profiles.MIN_PASSWORD} characters. Then choose Create player.",
+                  [("Create player", self.create_player), ("Back", self.account_menu)],
+                  fields=[("Your _name", False), ("_Password (optional)", True), ("Password _again", True)])
+        self.form_entries[0].set_text(name)
+        self.form_entries[0].grab_focus()
+
+    def create_player(self):
+        name, password, again = (e.get_text() for e in self.form_entries)
+        error = self.profiles.validate_new(name, password, again)
+        if error:
+            self.new_player_form(error + " ", name)
+            return
+        self.finish_sign_in(self.profiles.create(name, password), new=True)
+
+    def finish_sign_in(self, name, new=False):
+        saved, best = self.profiles.load(name)
+        self.player = name
+        self.profiles.sign_in(name)
+        if saved and (saved.get("place", "start") != "start" or saved.get("steps")):
+            self.restore(saved)
+            kept = "Your saved story is loaded."
+        else:
+            kept = "The story you were playing will now be saved for you." if self.has_story() else ""
+        # Stars earned as a guest carry over only into a brand-new player.
+        if not new:
+            self.best = {}
+        for key, stars in best.items():
+            self.best[key] = max(stars, self.best.get(key, 0))
+        greeting = f"Welcome, {name}! Your player is ready." if new else f"Welcome back, {name}!"
+        choices = []
+        if self.has_story():
+            choices.append(("Continue my story", self.continue_story))
+            choices.append(("Start a new story (keeps your mini game stars)", self.new_story))
+        else:
+            choices.append(("Begin the adventure", self.start))
+        choices += [("Play the twenty mini games", self.open_mini_games),
+                    ("Scoreboard", lambda: self.scoreboard(self.render_intro)),
+                    ("Back to the opening screen", self.render_intro)]
+        self.show(f"Signed in as {name}.",
+                  f"{greeting} {kept} Where you are in the story: {profiles.story_summary(self.progress())}. "
+                  f"Mini game stars: {sum(self.best.values())} of 60. From now on the game saves by itself.",
+                  choices)
+
+    def save_now(self):
+        ok = self.profiles.save(self.player, self.progress(), self.best)
+        self.account_menu()
+        self.status.set_text("Saved." if ok else "Sorry, the game could not save. Check that the disk is not full.")
+
+    def sign_out(self, then=None):
+        if self.player:
+            self.profiles.save(self.player, self.progress(), self.best)
+        self.player = None
+        self.best = {}
+        self.clear_story()
+        (then or self.render_intro)()
+
+    def sign_out_then_choose(self):
+        self.sign_out(self.account_menu)
+
+    # ----- scoreboard ----------------------------------------------------
+    def scoreboard(self, back):
+        self.stage = "scoreboard"
+        self.board_back = back
+        rows = self.profiles.overall()
+        if rows:
+            lines = [f"{i}. {name}: {self.stars_text(total)} of 60, {summary}."
+                     for i, (name, total, summary) in enumerate(rows[:10], start=1)]
+            text = "Top players overall, by mini game stars and then by how far they got in the story.\n" + "\n".join(lines)
+        else:
+            text = "Nobody is on the scoreboard yet. Sign in and play to get on it."
+        if not self.player:
+            text += "\n\nYou are playing as a guest, so your scores are not on the board."
+        choices = [(f"Scoreboard for {cls.title}", lambda i=i: self.game_board(i))
+                   for i, cls in enumerate(minigames.GAMES)]
+        choices.append(("Back", back))
+        self.show(f"Scoreboard. {len(rows)} player{'' if len(rows) == 1 else 's'} on this computer.", text, choices)
+
+    def game_board(self, index):
+        cls = minigames.GAMES[index]
+        rows = self.profiles.for_game(cls.__name__)
+        if rows:
+            text = f"Best players in {cls.title}.\n" + "\n".join(
+                f"{i}. {name}: {self.stars_text(stars)}." for i, (name, stars) in enumerate(rows[:10], start=1))
+        else:
+            text = f"Nobody has earned a star in {cls.title} yet."
+        nxt = (index + 1) % len(minigames.GAMES)
+        self.show(f"Scoreboard for {cls.title}.", text,
+                  [(f"Next: {minigames.GAMES[nxt].title}", lambda: self.game_board(nxt)),
+                   (f"Play {cls.title}", lambda: self.play_from_board(index)),
+                   ("Back to the scoreboard", lambda: self.scoreboard(self.board_back))])
+
+    def play_from_board(self, index):
+        if not self.stage.startswith("mini"):
+            self.mini_return_stage = self.place if self.place != "start" else "intro"
+        self.play_mini_game(index)
+
+    # ----- instruction manual -------------------------------------------
+    def manual_pages(self):
+        pages = [(c["title"], c["text"]) for c in MANUAL["chapters"]]
+        for i, cls in enumerate(minigames.GAMES, start=1):
+            g = MANUAL["games"][cls.__name__]
+            pages.append((f"Mini game {i}: {cls.title}",
+                          f"{cls.title}. {cls.kind}.\n\nHow to play: {g['how']}\n\nStars: {g['stars']}\n\nTip: {g['tip']}"))
+        return pages
+
+    def manual_contents(self, back):
+        self.stage = "manual"
+        self.manual_back = back
+        pages = self.manual_pages()
+        choices = [(title, lambda i=i: self.manual_page(i)) for i, (title, _t) in enumerate(pages)]
+        choices.append(("Close the manual", back))
+        self.show("Instruction manual: contents.",
+                  f"The manual has {len(pages)} pages: five about the game, then one for each of the twenty mini "
+                  "games. Choose a page. On every page you can go to the next or previous page, back to these "
+                  "contents, or close the manual.", choices)
+
+    def manual_page(self, index):
+        self.stage = "manual"
+        pages = self.manual_pages()
+        title, text = pages[index]
+        n = len(pages)
+        self.show(f"Instruction manual, page {index + 1} of {n}: {title}.", text,
+                  [("Next page", lambda: self.manual_page((index + 1) % n)),
+                   ("Previous page", lambda: self.manual_page((index - 1) % n)),
+                   ("Manual contents", lambda: self.manual_contents(self.manual_back)),
+                   ("Close the manual", self.manual_back)])
+
+    def manual_for_current_game(self):
+        self.manual_back = lambda: self.mini_turn("Back to the game.")
+        self.manual_page(len(MANUAL["chapters"]) + self.mini_index)
 
     # ----- mini games ----------------------------------------------------
     def open_mini_games(self):
         if not self.stage.startswith("mini"):
-            self.mini_return_stage = self.stage
+            self.mini_return_stage = self.stage if self.stage in ("route", "quiz", "gate_done", "life", "ending") else "intro"
         self.mini_game_menu()
 
     def stars_text(self, n):
@@ -450,11 +728,13 @@ class RealmGame:
             best = self.best.get(cls.__name__, 0)
             choices.append((f"{cls.title}. {cls.kind}. Best: {self.stars_text(best)}.",
                             lambda i=i: self.play_mini_game(i)))
+        choices.append(("Scoreboard", lambda: self.scoreboard(self.mini_game_menu)))
+        choices.append(("Instruction manual", lambda: self.manual_contents(self.mini_game_menu)))
         choices.append(("Return to the story", self.return_from_mini_games))
         self.show(f"Mini game hall. Stars collected: {total} of 60.",
                   "Welcome to the mini game hall. There are twenty different games: memory, numbers, "
                   "words, mazes, strategy, luck and logic. Each game can earn up to three stars, and your "
-                  "best result is saved. Choose a game. The last choice returns to the story.", choices)
+                  "best result is saved when you are signed in. Choose a game. The scoreboard, the instruction manual and the way back to the story are at the end of the list.", choices)
 
     def return_from_mini_games(self):
         destination = self.mini_return_stage
@@ -476,9 +756,11 @@ class RealmGame:
         self.mini_turn(f"{self.mini.title}. {self.mini.rules}")
 
     def mini_turn(self, before):
+        self.stage = "mini_game"
         game = self.mini
         choices = [(label, lambda i=i: self.mini_choose(i)) for i, label in enumerate(game.options())]
         choices.append(("Hear the rules again", lambda: self.mini_turn(game.rules)))
+        choices.append(("Read the manual page for this game", self.manual_for_current_game))
         choices.append(("Leave this game", self.mini_game_menu))
         self.show(f"Mini game {self.mini_index + 1} of 20: {game.title}.",
                   f"{before}\n\n{game.prompt()}", choices)
@@ -494,7 +776,8 @@ class RealmGame:
         record = ""
         if stars > self.best.get(key, 0):
             self.best[key] = stars
-            self.save_best()
+            if self.player:
+                self.profiles.save(self.player, self.progress(), self.best)
             record = " That is your new best!"
         nxt = (self.mini_index + 1) % len(minigames.GAMES)
         self.stage = "mini_result"
@@ -504,6 +787,7 @@ class RealmGame:
                   [("Play this game again", lambda: self.play_mini_game(self.mini_index)),
                    (f"Next game: {minigames.GAMES[nxt].title}", lambda: self.play_mini_game(nxt)),
                    ("Choose another mini game", self.mini_game_menu),
+                   ("Scoreboard", lambda: self.scoreboard(self.mini_game_menu)),
                    ("Return to the story", self.return_from_mini_games)])
 
     # ----- keyboard ------------------------------------------------------
@@ -532,7 +816,7 @@ class RealmGame:
             return True
         if event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK):
             return False
-        if isinstance(self.window.get_focus(), Gtk.Scale):
+        if isinstance(self.window.get_focus(), (Gtk.Scale, Gtk.Entry)):
             return False
         digits = {getattr(Gdk, f"KEY_{n}"): n for n in range(10)}
         digits.update({getattr(Gdk, f"KEY_KP_{n}"): n for n in range(10)})
