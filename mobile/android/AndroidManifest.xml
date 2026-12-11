@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.carolweeks.gypsyprincessrescue">
+    <!-- Used only for the optional worldwide scoreboard, after a player turns sharing on. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:label="The Gypsy Princess Rescue"
         android:icon="@android:drawable/ic_menu_compass"
