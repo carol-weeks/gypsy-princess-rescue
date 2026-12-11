@@ -35,6 +35,7 @@ env -i PATH="$work/bin:$xvfb/bin:$PATH" \
   HOME="$work/home" XDG_DATA_HOME="$work/home/data" XDG_CONFIG_HOME="$work/home/config" \
   XDG_RUNTIME_DIR="$work/run" NO_AT_BRIDGE=1 GAME_DIR="$app/share/gypsy-princess-rescue" \
   dbus-run-session -- xvfb-run -a "$work/run.sh"
-spoken=$(cat "$work/spoken" 2>/dev/null | wc -l)
+spoken=0
+[ -f "$work/spoken" ] && spoken=$(wc -l < "$work/spoken")
 echo "Computer voice lines spoken without being asked: $spoken"
 [ "$spoken" -eq 0 ]

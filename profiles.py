@@ -147,6 +147,21 @@ class Profiles:
         player = self.data["players"].get(name) or {}
         return player.get("progress"), dict(player.get("best") or {})
 
+    # ----- worldwide sharing (off until the player turns it on) ----------
+    def sharing(self, name):
+        player = self.data["players"].get(name) or {}
+        return bool(player.get("share")), player.get("online_id")
+
+    def set_sharing(self, name, on, new_id=None):
+        player = self.data["players"].get(name)
+        if not player:
+            return None
+        player["share"] = bool(on)
+        if on and not player.get("online_id"):
+            player["online_id"] = new_id
+        self.write()
+        return player.get("online_id")
+
     # ----- scoreboard ----------------------------------------------------
     def overall(self):
         rows = []

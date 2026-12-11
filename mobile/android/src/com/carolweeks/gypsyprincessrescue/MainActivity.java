@@ -12,12 +12,18 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
     private static final String HOST = "appassets.gypsyprincess.local";
     private WebView web;
     private TextToSpeech tts;
+    /** Host of the worldwide scoreboard from www/online.js; the only outside address the app may reach. */
+    private String scoreHost = "";
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -28,6 +34,7 @@ public class MainActivity extends Activity {
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setTextZoom(Math.round(getResources().getConfiguration().fontScale * 100));
+        scoreHost = readScoreHost();
         web.setWebViewClient(new AssetClient());
         web.addJavascriptInterface(new SpeechBridge(), "AppNative");
         setContentView(web);
@@ -55,6 +62,20 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
+    private String readScoreHost() {
+        try (InputStream in = getAssets().open("www/online.js")) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            String text = new String(out.toByteArray(), StandardCharsets.UTF_8);
+            Matcher m = Pattern.compile("ONLINE_SCOREBOARD_URL\\s*=\\s*\"https://([^/\":]+)").matcher(text);
+            return m.find() ? m.group(1) : "";
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
     private class SpeechBridge {
         @JavascriptInterface public void speak(String text, float rate, boolean urgent) {
             if (tts == null) return;
@@ -66,7 +87,10 @@ public class MainActivity extends Activity {
 
     private class AssetClient extends WebViewClient {
         @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
-            if (!HOST.equals(req.getUrl().getHost()))
+            String host = req.getUrl().getHost();
+            // Let the worldwide scoreboard through over HTTPS; block every other outside address.
+            if (!scoreHost.isEmpty() && scoreHost.equals(host) && "https".equals(req.getUrl().getScheme())) return null;
+            if (!HOST.equals(host))
                 return new WebResourceResponse("text/plain", "utf-8", 403, "Blocked", null, null);
             String path = req.getUrl().getPath();
             if (path == null || path.contains(".."))

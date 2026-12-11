@@ -6,7 +6,11 @@ An accessible story adventure set in an enchanted 1600s realm. Navigate the dung
 
 Choose **Sign in and save progress** on the opening screen. Pick your name or create a new player; a password is optional and is stored only as a salted PBKDF2 hash. While you are signed in the game saves by itself after every step of the story and every mini game, and **Continue my story** takes you back to the same place, even the same guardian question. Guests can play without saving.
 
-The **Scoreboard** ranks every player on the same computer or phone: overall by mini game stars (out of 60) and story progress, and separately for each of the twenty games. Saves stay on the device. Linux keeps them in `~/.local/share/gypsy-princess-rescue/players.json`; Windows and Android keep them in browser storage.
+The **Scoreboard** ranks every player on the same computer or phone: overall by mini game stars (out of 60) and story progress, and separately for each of the twenty games. Saves stay on the device unless you turn on worldwide sharing. Linux keeps them in `~/.local/share/gypsy-princess-rescue/players.json`; Windows and Android keep them in browser storage.
+
+## Worldwide scoreboard
+
+Choose **Worldwide scoreboard** in the Scoreboard to see players from every computer and phone. Nothing is shared until a signed-in player chooses **Share my scores on the worldwide scoreboard** and agrees. Then only the player name, mini game stars and story progress are sent. Turning sharing off removes the player. The board needs a small server (`server/`, see [server/README.md](server/README.md)); its address goes in `www/online.js`. Until an address is set, the worldwide board says it is not set up yet and nothing is sent.
 
 ## Instruction manual
 
@@ -69,7 +73,7 @@ The APK is `mobile/android/build/GypsyPrincessRescue-debug.apk`. It is signed wi
 
 Use Tab and Shift+Tab to move between the story and the choices, then Enter or Space to choose. Number keys 1 to 9 and 0 pick choices 1 to 10. After every choice, keyboard focus moves to the new story text so a screen reader reads it at once. F1 gives keyboard help, F2 returns to the story, and Escape stops the computer voice. The game works with Orca, Linda and other GTK screen readers. It does not talk over your screen reader: the Read story aloud button speaks once, and a check box lets the game read every scene for players without a screen reader. Text is large, and the focused control has a thick outline. Recorded forest ambience and effects are optional, off by default, and have a volume control. Sound is not required to play. Text is selectable, controls have visible labels, and incorrect answers can be retried without losing progress.
 
-Tests: `python3 test_minigames.py` (desktop games), `python3 test_profiles.py` (players and saving), `nix-build && ./test_gui.sh` (plays the GTK3 window on a hidden screen, safe with a screen reader running), `node test_minigames_web.js` (web games) and `node test_web_game.js` (plays the whole web version).
+Tests: `python3 test_minigames.py` (desktop games), `python3 test_profiles.py` (players and saving), `nix-build && ./test_gui.sh` (plays the GTK3 window on a hidden screen, safe with a screen reader running), `node test_minigames_web.js` (web games) and `node test_web_game.js` (plays the whole web version), `python3 test_online.py` and `node test_web_online.js` (worldwide scoreboard against a private local server).
 
 ## Sound credits
 
