@@ -23,7 +23,6 @@ except (ImportError, ValueError):
     Gst = None
 
 import minigames
-import online
 import profiles
 
 SAVE_DIR = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"),
@@ -175,7 +174,6 @@ class RealmGame:
         self.profiles = profiles.Profiles(PLAYERS_FILE)
         self.player = None
         self.password_tries = 0
-        self.last_upload = None
         self.form_entries = []
         self.sound_player = SoundPlayer()
         self.choice_buttons = []
@@ -490,21 +488,6 @@ class RealmGame:
     def autosave(self):
         if self.player:
             self.profiles.save(self.player, self.progress(), self.best)
-            self.share_scores()
-
-    def share_scores(self):
-        """Send name, stars and story progress to the worldwide board, only if this player chose to."""
-        url = online.server_url()
-        on, pid = self.profiles.sharing(self.player) if self.player else (False, None)
-        if not (url and on and pid):
-            return
-        progress = self.progress()
-        payload = {"id": pid, "name": self.player, "best": {k: v for k, v in self.best.items() if v},
-                   "rank": profiles.story_rank(progress), "story": profiles.story_summary(progress)}
-        if payload == self.last_upload:
-            return
-        self.last_upload = payload
-        online.in_background(lambda: online.submit(url, payload), lambda _result: None)
 
     def clear_story(self):
         self.place, self.gate, self.question, self.steps = "start", 0, 0, 0
@@ -547,9 +530,8 @@ class RealmGame:
             choices = [("Save my progress now", self.save_now)]
             if self.has_story():
                 choices.append(("Continue my story", self.continue_story))
-            on, _pid = self.profiles.sharing(self.player)
-            choices += [("Start a new story (keeps your mini game stars)", self.new_story),
-                        (f"Share my scores on the worldwide scoreboard: {'on' if on else 'off'}", self.sharing_screen),
+            choices += [("My scores", self.my_scores_from_account),
+                        ("Start a new story (keeps your mini game stars)", self.new_story),
                         ("Switch to another player", self.sign_out_then_choose),
                         ("Sign out", self.sign_out),
                         ("Back to the opening screen", self.render_intro)]
@@ -641,38 +623,9 @@ class RealmGame:
                   f"Mini game stars: {sum(self.best.values())} of 60. From now on the game saves by itself.",
                   choices)
 
-    def sharing_screen(self):
-        self.stage = "account"
-        on, _pid = self.profiles.sharing(self.player)
-        if on:
-            self.show("Worldwide sharing is on.",
-                      f"Your name, {self.player}, your mini game stars and how far you got in the story are shared on "
-                      "the worldwide scoreboard. Turning sharing off also removes you from that board.",
-                      [("Turn sharing off and remove me", self.stop_sharing), ("Keep sharing on", self.account_menu)])
-            return
-        self.show("Share your scores worldwide?",
-                  f"The worldwide scoreboard shows players from every computer and phone. If you turn sharing on, "
-                  f"your player name, {self.player}, your mini game stars and how far you got in the story are sent "
-                  "over the internet and anyone can see them. Nothing else is sent: no password and no other details. "
-                  "Use a nickname if you would rather not show your real name. You can turn it off at any time.",
-                  [("Yes, share my name and stars", self.start_sharing), ("No, keep my scores on this computer", self.account_menu)])
-
-    def start_sharing(self):
-        self.profiles.set_sharing(self.player, True, online.new_id())
-        self.last_upload = None
-        self.account_menu()
-        self.status.set_text("Sharing is on." if online.server_url()
-                             else "Sharing is on. The worldwide scoreboard is not set up yet; your scores will be sent once it is.")
-
-    def stop_sharing(self):
-        _on, pid = self.profiles.sharing(self.player)
-        self.profiles.set_sharing(self.player, False)
-        url = online.server_url()
-        if url and pid:
-            online.in_background(lambda: online.remove(url, pid), lambda _result: None)
-        self.last_upload = None
-        self.account_menu()
-        self.status.set_text("Sharing is off, and you are being removed from the worldwide scoreboard.")
+    def my_scores_from_account(self):
+        self.board_back = self.render_intro
+        self.my_scores()
 
     def save_now(self):
         ok = self.profiles.save(self.player, self.progress(), self.best)
@@ -703,62 +656,26 @@ class RealmGame:
             text = "Nobody is on the scoreboard yet. Sign in and play to get on it."
         if not self.player:
             text += "\n\nYou are playing as a guest, so your scores are not on the board."
-        choices = [("Worldwide scoreboard", self.world_board)]
+        choices = [("My scores", self.my_scores)]
         choices += [(f"Scoreboard for {cls.title}", lambda i=i: self.game_board(i))
                     for i, cls in enumerate(minigames.GAMES)]
         choices.append(("Back", back))
         self.show(f"Scoreboard. {len(rows)} player{'' if len(rows) == 1 else 's'} on this computer.", text, choices)
 
-    def world_board(self):
-        back = lambda: self.scoreboard(self.board_back)  # noqa: E731
-        url = online.server_url()
-        if not url:
-            self.show("Worldwide scoreboard.", "The worldwide scoreboard is not set up yet. Until it is, the scoreboard "
-                      "shows players on this computer.", [("Back to the scoreboard", back)])
-            return
-        self.stage = "world_loading"
-        self.show("Worldwide scoreboard.", "Loading the worldwide scoreboard. Please wait.", [("Back to the scoreboard", back)])
-
-        def done(result):
-            GLib.idle_add(self.world_loaded, result)
-        online.in_background(lambda: online.fetch_scores(url), done)
-
-    def world_loaded(self, result):
-        if self.stage != "world_loading":
-            return False
-        data, error = result
-        back = lambda: self.scoreboard(self.board_back)  # noqa: E731
-        if error:
-            self.show("Worldwide scoreboard.", error, [("Try again", self.world_board), ("Back to the scoreboard", back)])
-            return False
-        self.world_data = data
-        self.world_overall()
-        return False
-
-    def world_overall(self):
-        self.stage = "world"
-        data = self.world_data
-        rows = data.get("overall", [])
-        text = ("Top players worldwide.\n" + "\n".join(
-            f"{i}. {r['name']}: {self.stars_text(r['stars'])} of 60, {r['story']}." for i, r in enumerate(rows, start=1))
-            if rows else "Nobody has shared scores yet. Sign in and turn on sharing to be the first.")
-        on = self.player and self.profiles.sharing(self.player)[0]
-        if not on:
-            text += "\n\nYour scores are not shared. To share them, sign in and choose Share my scores."
-        choices = [(f"Worldwide: {cls.title}", lambda i=i: self.world_game(i)) for i, cls in enumerate(minigames.GAMES)]
-        choices.append(("Back to the scoreboard", lambda: self.scoreboard(self.board_back)))
-        self.show(f"Worldwide scoreboard. {data.get('players', 0)} players.", text, choices)
-
-    def world_game(self, index):
-        cls = minigames.GAMES[index]
-        rows = self.world_data.get("games", {}).get(cls.__name__, [])
-        text = (f"Best players worldwide in {cls.title}.\n" + "\n".join(
-            f"{i}. {r['name']}: {self.stars_text(r['stars'])}." for i, r in enumerate(rows, start=1))
-            if rows else f"Nobody worldwide has a star in {cls.title} yet.")
-        nxt = (index + 1) % len(minigames.GAMES)
-        self.show(f"Worldwide scoreboard for {cls.title}.", text,
-                  [(f"Next: {minigames.GAMES[nxt].title}", lambda: self.world_game(nxt)),
-                   ("Back to the worldwide scoreboard", self.world_overall)])
+    def my_scores(self):
+        """Your own best stars in every mini game, and your place in the story."""
+        self.stage = "scoreboard"
+        who = self.player or "Guest"
+        lines = [f"{i}. {cls.title}: {self.stars_text(self.best.get(cls.__name__, 0))}."
+                 for i, cls in enumerate(minigames.GAMES, start=1)]
+        played = sum(1 for cls in minigames.GAMES if self.best.get(cls.__name__))
+        note = "" if self.player else ("\n\nYou are playing as a guest. These scores are kept only until you close "
+                                       "the game. Sign in to save them.")
+        self.show(f"My scores: {who}. {self.stars_text(sum(self.best.values()))} of 60.",
+                  f"Total: {self.stars_text(sum(self.best.values()))} of 60, with stars in {played} of 20 games. "
+                  f"Story: {profiles.story_summary(self.progress() if self.has_story() else None)}.\n"
+                  + "\n".join(lines) + note,
+                  [("Back to the scoreboard", lambda: self.scoreboard(self.board_back))])
 
     def game_board(self, index):
         cls = minigames.GAMES[index]

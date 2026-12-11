@@ -131,6 +131,9 @@ try {
   await click("Scoreboard for The Dragon's Gems");
   check(nodes["#story"].textContent.includes("1. Ann: 3 stars."), "game board");
   await click("Back to the scoreboard");
+  await click("My scores");
+  check(nodes["#status"].textContent.startsWith("My scores: Bo") && nodes["#story"].textContent.includes("20. Queen Sweetpea's Card Pairs: no stars yet."), "my scores");
+  await click("Back to the scoreboard");
   await click("Back");
   // Manual.
   await click("Instruction manual");
