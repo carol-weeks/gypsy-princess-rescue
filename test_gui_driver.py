@@ -104,6 +104,10 @@ def run():
         click(g, "Scoreboard for The Dragon's Gems")
         check("1. Ann: 3 stars" in g.story.get_text(), "gems board")
         click(g, "Back to the scoreboard")
+        click(g, "My scores")
+        check(g.status.get_text().startswith("My scores: Bo") and "7. The Corn Maze:" in g.story.get_text()
+              and "20. Queen Sweetpea's Card Pairs" in g.story.get_text(), "my scores: " + g.story.get_text())
+        click(g, "Back to the scoreboard")
         click(g, "Back")
         check(g.stage == "intro", "scoreboard back")
         # The manual: every page, and the page for the game being played.
@@ -120,56 +124,6 @@ def run():
         check("The Bell Tower Code" in g.status.get_text(), "manual page for game")
         click(g, "Close the manual")
         check(g.stage == "mini_game", "manual did not return to the game")
-        # Worldwide scoreboard against a private server on this computer.
-        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "server"))
-        import scoreboard_server
-        import threading
-        srv = scoreboard_server.make_server("127.0.0.1", 0, os.path.join(os.environ["HOME"], "scores.sqlite"))
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
-        g.render_intro()
-        click(g, "Scoreboard")
-        click(g, "Worldwide scoreboard")
-        check("not set up yet" in g.story.get_text(), "worldwide board without a server")
-        os.environ["GPR_SCOREBOARD_URL"] = f"http://127.0.0.1:{srv.server_address[1]}"
-        g.sign_out()
-        click(g, "Sign in and save progress")
-        click(g, "Sign in as Ann (password)")
-        g.form_entries[0].set_text("rose1")
-        click(g, "Sign in")
-        check(srv.RequestHandlerClass.board.scores()["players"] == 0, "shared before the player agreed")
-        click(g, "Back to the opening screen")
-        click(g, "Player: Ann")
-        click(g, "Share my scores on the worldwide scoreboard: off")
-        click(g, "Yes, share my name and stars")
-        g.render_intro()
-        for _ in range(200):
-            if srv.RequestHandlerClass.board.scores()["players"]:
-                break
-            GLib.usleep(20000)
-        board = srv.RequestHandlerClass.board.scores()
-        check(board["players"] == 1 and board["overall"][0]["name"] == "Ann", f"upload: {board}")
-        click(g, "Scoreboard")
-        click(g, "Worldwide scoreboard")
-        for _ in range(300):
-            if g.stage != "world_loading":
-                break
-            while Gtk.events_pending():
-                Gtk.main_iteration()
-            GLib.usleep(10000)
-        check("1. Ann:" in g.story.get_text(), "worldwide board text: " + g.story.get_text())
-        click(g, "Worldwide: The Dragon's Gems")
-        check("1. Ann: 3 stars." in g.story.get_text(), "worldwide game board")
-        g.render_intro()
-        click(g, "Player: Ann")
-        click(g, "Share my scores on the worldwide scoreboard: on")
-        click(g, "Turn sharing off and remove me")
-        for _ in range(200):
-            if not srv.RequestHandlerClass.board.scores()["players"]:
-                break
-            GLib.usleep(20000)
-        check(srv.RequestHandlerClass.board.scores()["players"] == 0, "not removed after sharing off")
-        del os.environ["GPR_SCOREBOARD_URL"]
-        srv.shutdown()
         # A full story as a guest: four guardians, the rescue, a whole life and the ending.
         g.sign_out()
         click(g, "Begin the adventure")

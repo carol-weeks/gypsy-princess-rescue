@@ -9,7 +9,7 @@ cp -r ../../www/. build/assets/www/
 cp -r ../../assets/audio/. build/assets/audio/
 "$BT/aapt2" link -I "$JAR" --manifest AndroidManifest.xml --java build/gen \
   -A build/assets --min-sdk-version 26 --target-sdk-version 35 \
-  --version-code 6 --version-name 2.2.0 -o build/unsigned.apk
+  --version-code 7 --version-name 2.3.0 -o build/unsigned.apk
 javac -nowarn --release 8 -encoding UTF-8 -classpath "$JAR" \
   -d build/classes $(find src build/gen -name '*.java')
 "$BT/d8" --release --min-api 26 --lib "$JAR" --output build/dex \

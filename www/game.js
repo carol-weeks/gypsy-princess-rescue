@@ -414,7 +414,7 @@ function savePlayer() {
   p.updated = nowText();
   return writePlayers();
 }
-function autosave() { if (state.player) { savePlayer(); shareScores(); } }
+function autosave() { if (state.player) savePlayer(); }
 function clearStory() {
   Object.assign(state, {place: "start", gate: 0, question: 0, steps: 0, age: 18, journal: [], rescued: false, finished: false});
 }
@@ -441,9 +441,8 @@ function accountMenu() {
   if (state.player) {
     const buttons = [["Save my progress now", saveNow]];
     if (hasStory()) buttons.push(["Continue my story", continueStory]);
-    buttons.push(["Start a new story (keeps your mini game stars)", newStory],
-      [`Share my scores on the worldwide scoreboard: ${sharing()[0] ? "on" : "off"}`, sharingScreen],
-      ["Switch to another player", () => signOut(accountMenu)],
+    buttons.push(["My scores", () => { boardBack = intro; myScores(); }],
+      ["Start a new story (keeps your mini game stars)", newStory], ["Switch to another player", () => signOut(accountMenu)],
       ["Sign out", () => signOut(intro)], ["Back to the opening screen", intro]);
     return screen(`Signed in as ${state.player}.`,
       `You are signed in as ${state.player}. The game saves by itself after every step of the story and after every mini game. Where you are in the story: ${storySummary(progress())}. Mini game stars: ${totalStars()} of 60.`,
@@ -564,9 +563,19 @@ function scoreboard(back) {
       rows.slice(0, 10).map(([name, total, , summary], i) => `${i + 1}. ${name}: ${starsText(total)} of 60, ${summary}.`).join("\n")
     : "Nobody is on the scoreboard yet. Sign in and play to get on it.";
   if (!state.player) text += "\n\nYou are playing as a guest, so your scores are not on the board.";
-  const buttons = [["Worldwide scoreboard", worldBoard]].concat(MINI_GAMES.map((G, i) => [`Scoreboard for ${G.title}`, () => gameBoard(i)]));
+  const buttons = [["My scores", myScores]].concat(MINI_GAMES.map((G, i) => [`Scoreboard for ${G.title}`, () => gameBoard(i)]));
   buttons.push(["Back", back]);
   screen(`Scoreboard. ${rows.length} player${rows.length === 1 ? "" : "s"} on this device.`, text, buttons);
+}
+/* Your own best stars in every mini game, and your place in the story. */
+function myScores() {
+  state.stage = "scoreboard";
+  const total = totalStars(), played = MINI_GAMES.filter(G => best[G.key]).length;
+  const lines = MINI_GAMES.map((G, i) => `${i + 1}. ${G.title}: ${starsText(best[G.key] || 0)}.`);
+  const note = state.player ? "" : "\n\nYou are playing as a guest. These scores are kept only until you close the game. Sign in to save them.";
+  screen(`My scores: ${state.player || "Guest"}. ${starsText(total)} of 60.`,
+    `Total: ${starsText(total)} of 60, with stars in ${played} of 20 games. Story: ${storySummary(hasStory() ? progress() : null)}.\n` + lines.join("\n") + note,
+    [["Back to the scoreboard", () => scoreboard(boardBack)]]);
 }
 function gameBoard(index) {
   const G = MINI_GAMES[index], rows = gameRows(G.key), next = (index + 1) % MINI_GAMES.length;
@@ -579,100 +588,6 @@ function gameBoard(index) {
 function playFromBoard(index) {
   if (!state.stage.startsWith("mini")) state.returnStage = state.place !== "start" ? state.place : "intro";
   playGame(index);
-}
-
-/* ----- worldwide scoreboard (only for players who turn sharing on) ----- */
-let lastUpload = "";
-let worldData = null;
-function onlineUrl() {
-  const url = (typeof ONLINE_SCOREBOARD_URL === "string" ? ONLINE_SCOREBOARD_URL : "").trim().replace(/\/+$/, "");
-  return /^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)[:/])/.test(url + "/") ? url : "";
-}
-async function onlineRequest(path, data) {
-  const options = data === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)};
-  try {
-    const controller = typeof AbortController === "function" ? new AbortController() : null;
-    if (controller) { options.signal = controller.signal; setTimeout(() => controller.abort(), 8000); }
-    const response = await fetch(onlineUrl() + path, options);
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) return [null, body.error || `Server error ${response.status}.`];
-    return [body, null];
-  } catch (e) {
-    return [null, "The worldwide scoreboard could not be reached. Check the internet connection."];
-  }
-}
-const sharing = () => { const p = state.player && playersData.players[state.player]; return p ? [Boolean(p.share), p.online_id || null] : [false, null]; };
-function shareScores() {
-  const [on, id] = sharing();
-  if (!onlineUrl() || !on || !id) return;
-  const p = progress();
-  const payload = {id, name: state.player, best: Object.fromEntries(Object.entries(best).filter(([, v]) => v > 0)),
-    rank: storyRank(p), story: storySummary(p)};
-  const text = JSON.stringify(payload);
-  if (text === lastUpload) return;
-  lastUpload = text;
-  onlineRequest("/api/scores", payload);
-}
-function sharingScreen() {
-  state.stage = "account";
-  const [on] = sharing();
-  if (on) {
-    return screen("Worldwide sharing is on.",
-      `Your name, ${state.player}, your mini game stars and how far you got in the story are shared on the worldwide scoreboard. Turning sharing off also removes you from that board.`,
-      [["Turn sharing off and remove me", stopSharing], ["Keep sharing on", accountMenu]]);
-  }
-  screen("Share your scores worldwide?",
-    `The worldwide scoreboard shows players from every computer and phone. If you turn sharing on, your player name, ${state.player}, your mini game stars and how far you got in the story are sent over the internet and anyone can see them. Nothing else is sent: no password and no other details. Use a nickname if you would rather not show your real name. You can turn it off at any time.`,
-    [["Yes, share my name and stars", startSharing], ["No, keep my scores on this device", accountMenu]]);
-}
-function startSharing() {
-  const p = playersData.players[state.player];
-  p.share = true;
-  if (!p.online_id) p.online_id = hex(crypto.getRandomValues(new Uint8Array(16)));
-  writePlayers();
-  lastUpload = "";
-  accountMenu();
-  statusEl.textContent = onlineUrl() ? "Sharing is on." : "Sharing is on. The worldwide scoreboard is not set up yet; your scores will be sent once it is.";
-}
-function stopSharing() {
-  const p = playersData.players[state.player];
-  p.share = false;
-  writePlayers();
-  if (onlineUrl() && p.online_id) onlineRequest("/api/scores/delete", {id: p.online_id});
-  lastUpload = "";
-  accountMenu();
-  statusEl.textContent = "Sharing is off, and you are being removed from the worldwide scoreboard.";
-}
-async function worldBoard() {
-  const back = () => scoreboard(boardBack);
-  if (!onlineUrl()) {
-    return screen("Worldwide scoreboard.", "The worldwide scoreboard is not set up yet. Until it is, the scoreboard shows players on this device.",
-      [["Back to the scoreboard", back]]);
-  }
-  state.stage = "world_loading";
-  screen("Worldwide scoreboard.", "Loading the worldwide scoreboard. Please wait.", [["Back to the scoreboard", back]]);
-  const [data, error] = await onlineRequest("/api/scores");
-  if (state.stage !== "world_loading") return;
-  if (error) return screen("Worldwide scoreboard.", error, [["Try again", worldBoard], ["Back to the scoreboard", back]]);
-  worldData = data;
-  worldOverall();
-}
-function worldOverall() {
-  state.stage = "world";
-  const rows = worldData.overall || [];
-  let text = rows.length ? "Top players worldwide.\n" + rows.map((r, i) => `${i + 1}. ${r.name}: ${starsText(r.stars)} of 60, ${r.story}.`).join("\n")
-    : "Nobody has shared scores yet. Sign in and turn on sharing to be the first.";
-  if (!sharing()[0]) text += "\n\nYour scores are not shared. To share them, sign in and choose Share my scores.";
-  const buttons = MINI_GAMES.map((G, i) => [`Worldwide: ${G.title}`, () => worldGame(i)]);
-  buttons.push(["Back to the scoreboard", () => scoreboard(boardBack)]);
-  screen(`Worldwide scoreboard. ${worldData.players || 0} players.`, text, buttons);
-}
-function worldGame(index) {
-  const G = MINI_GAMES[index], rows = (worldData.games || {})[G.key] || [], next = (index + 1) % MINI_GAMES.length;
-  screen(`Worldwide scoreboard for ${G.title}.`,
-    rows.length ? `Best players worldwide in ${G.title}.\n` + rows.map((r, i) => `${i + 1}. ${r.name}: ${starsText(r.stars)}.`).join("\n")
-      : `Nobody worldwide has a star in ${G.title} yet.`,
-    [[`Next: ${MINI_GAMES[next].title}`, () => worldGame(next)], ["Back to the worldwide scoreboard", worldOverall]]);
 }
 
 /* ----- instruction manual ----- */
