@@ -21,9 +21,12 @@
     </section>
     <nav id="choices" aria-label="Game choices"></nav>
     <fieldset class="sound-controls">
-      <legend>Sound</legend>
-      <label><input id="sounds-enabled" type="checkbox"> Play ambience and effects (off by default)</label>
-      <label for="volume">Sound volume</label>
+      <legend>Music and sound</legend>
+      <label><input id="music-enabled" type="checkbox"> Play music (F3)</label>
+      <label for="music-volume">Music volume</label>
+      <input id="music-volume" type="range" min="0" max="100" value="30">
+      <label><input id="sounds-enabled" type="checkbox"> Play sound effects and forest sounds (F4)</label>
+      <label for="volume">Sound effects volume</label>
       <input id="volume" type="range" min="0" max="100" value="35">
     </fieldset>
     <fieldset class="sound-controls">
@@ -34,9 +37,10 @@
       <button id="read-aloud" type="button">Read story aloud</button>
       <button id="stop-speaking" type="button">Stop speaking</button>
     </div>
-    <p class="help">Keyboard: Tab and Shift+Tab move between the story and the choices. Enter or Space selects. Number keys pick a choice. Press F1 for help. The game works with a screen reader and does not require sound.</p>
+    <p class="help">Keyboard: Tab and Shift+Tab move between the story and the choices. Enter or Space selects. Number keys pick a choice. Press F1 for help, F3 for music and F4 for sound effects. The game works with a screen reader and does not require sound.</p>
   </main>
   <script src="manual.js"></script>
+  <script src="storybook.js"></script>
   <script src="minigames.js"></script>
   <script src="game.js"></script>
   <script>

@@ -14,20 +14,28 @@ function el(tag = "div") {
 }
 const makeInput = () => Object.assign(el("input"), {value: ""});
 const nodes = {"#status": el("p"), "#story": el("p"), "#choices": el("nav"), "#sounds-enabled": el("input"),
-  "#voice-enabled": el("input"), "#volume": el("input"), "#read-aloud": el("button"), "#stop-speaking": el("button")};
+  "#voice-enabled": el("input"), "#volume": el("input"), "#read-aloud": el("button"), "#stop-speaking": el("button"),
+  "#music-enabled": el("input"), "#music-volume": el("input")};
+const bodyClasses = new Set();
+const body = {classList: {toggle: (c, on) => (on ? bodyClasses.add(c) : bodyClasses.delete(c))}};
+const audioMade = [];
 const docListeners = {};
 const store = {};
 let spoken = 0;
 const ctx = {console, Math, JSON, Set, Object, Array, String, Number, Date, Promise, Uint8Array, parseInt,
   crypto: globalThis.crypto, TextEncoder,
-  document: {querySelector: q => nodes[q], createElement: t => (t === "input" ? makeInput() : el(t)), addEventListener: (t, f) => (docListeners[t] = f)},
+  document: {body, querySelector: q => nodes[q], createElement: t => (t === "input" ? makeInput() : el(t)), addEventListener: (t, f) => (docListeners[t] = f)},
   localStorage: {getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); }},
-  speechSynthesis: {cancel() {}, speak() { spoken++; }}, SpeechSynthesisUtterance: function () {}, Audio: function () {}};
+  speechSynthesis: {cancel() {}, speak() { spoken++; }}, SpeechSynthesisUtterance: function () {},
+  Audio: function (src) { audioMade.push(src); this.play = () => Promise.resolve(); this.pause = () => {}; this.addEventListener = () => {}; },
+  setTimeout: () => 0};
 ctx.window = ctx;
 vm.createContext(ctx);
-const code = fs.readFileSync(__dirname + "/www/manual.js", "utf8") + "\n" + fs.readFileSync(__dirname + "/www/minigames.js", "utf8").replace('if (typeof module !== "undefined")', "if (false)")
+const code = fs.readFileSync(__dirname + "/www/manual.js", "utf8") + "\n"
+  + fs.readFileSync(__dirname + "/www/storybook.js", "utf8").replace('if (typeof module !== "undefined")', "if (false)") + "\n"
+  + fs.readFileSync(__dirname + "/www/minigames.js", "utf8").replace('if (typeof module !== "undefined")', "if (false)")
   + "\n" + fs.readFileSync(__dirname + "/www/game.js", "utf8")
-  + "\nthis.__s = state; this.__G = MINI_GAMES; this.__play = playGame; this.__inputs = () => formInputs; this.__best = () => best; this.__signOut = signOut; this.__intro = intro;";
+  + "\nthis.__s = state; this.__G = MINI_GAMES; this.__play = playGame; this.__inputs = () => formInputs; this.__best = () => best; this.__signOut = signOut; this.__intro = intro; this.__settings = settings;";
 vm.runInContext(code, ctx);
 
 const errors = [];
@@ -40,14 +48,42 @@ function click(text) {
   return b.click();
 }
 const S = () => ctx.__s;
+const story = () => nodes["#story"].textContent;
+function skipChapters() {
+  for (let n = 0; n < 30 && ["chapter", "chapter_end"].includes(S().stage); n++)
+    click(S().stage === "chapter_end" ? "Continue the journey" : "Continue the story now");
+}
 (async () => {
 try {
   check(nodes["#story"].textContent.startsWith("It is the year 1648"), "intro text");
   check(focused === nodes["#story"], "story focus");
   click("Begin the adventure");
+  check(S().stage === "level" && buttons().length === 3, "level asked first");
+  click("Royal Princess");
+  check(S().level === 3 && S().stage === "chapter" && nodes["#status"].textContent.includes("Chapter 1 of 10: The Queen's Lantern"), "chapter 1");
+  check(story().includes("Before the sun is up, Lantern Knight") && story().includes("Your tasks in this chapter"), "chapter 1 text");
+  click("Play: Queen Sweetpea's Card Pairs");
+  check(S().mini.pairs === 5, "royal princess pairs");
+  for (let n = 1, r = 7; S().stage === "mini_game" && n < 5000; n++) {
+    r = (r * 1103515245 + 12345) % 2147483648;
+    buttons()[Math.floor(r / 65536) % S().mini.options().length].click();
+  }
+  check(S().chapterPlayed.includes("MemoryPairs"), "chapter game recorded");
+  click("Back to the chapter");
+  check(S().stage === "chapter" && story().includes("Played. Best:"), "back to chapter");
+  click("Hear the story so far");
+  check(story().includes("Your adventure has only just begun"), "story so far");
+  click("Back");
+  click("Continue the story now");
+  check(S().stage === "chapter_end" && story().includes("Rise, Lantern Knight") && story().includes("Queen Sweetpea's silver lantern"), "chapter end");
+  click("My treasure chest");
+  check(story().includes("1. Queen Sweetpea's silver lantern, from The Queen's Lantern."), "treasure chest");
+  click("Back");
   for (let g = 0; g < 4; g++) {
+    skipChapters();
     check(!labels().some(l => l.includes("cottage")), `cottage early at ${g}`);
     click("Approach");
+    if (g === 0) { click("Ask Lilac for a hint"); check(story().includes("Lilac hums softly and whispers a hint: Think of the days"), "hint"); }
     for (let q = 0; q < 4; q++) {
       click(S().answer ? "False" : "True");
       check(S().question === q, "wrong answer moved on");
@@ -55,13 +91,35 @@ try {
     }
     click("Continue along the path");
   }
-  check(S().gate === 4 && S().steps === 16, "gates");
+  check(S().gate === 4 && S().steps === 16 && S().chapter === 8, "gates " + S().chapter);
   click("Reach Marigold's cottage");
+  check(nodes["#status"].textContent.includes("The Vine Gate"), "vine gate chapter");
+  skipChapters();
   check(nodes["#story"].textContent.startsWith("You reach the cottage. Tweety and Bugs help you loosen the vines"), "rescue text");
   click("Begin life after the rescue");
+  check(nodes["#status"].textContent.includes("The Homecoming Ball"), "ball chapter");
+  skipChapters();
+  check(S().stage === "life" && S().chapter === 10, "all chapters");
   while (!labels().some(l => l.includes("Finish"))) { buttons()[0].click(); click("Choose the next chapter"); }
   click("Finish");
   check(nodes["#story"].textContent.startsWith("You have lived a full life in Bellflower. At 100"), "ending text");
+  click("Hear the storybook ending");
+  check(story().includes("the story of Lantern Knight, the Lantern Knight") || story().includes("Lantern Knight"), "epilogue");
+  click("Return to the ending");
+  // Settings: music and sound stay off until asked, then are remembered.
+  check(!audioMade.length, "sound played without being turned on");
+  click("Settings: level");
+  click("Music: off");
+  check(ctx.__settings.music && nodes["#music-enabled"].checked && audioMade.some(a => a.includes("music/ending.ogg")), "music on");
+  click("Music softer");
+  check(ctx.__settings.musicVolume === 20, "music volume");
+  click("Large text: off");
+  check(bodyClasses.has("large"), "large text");
+  click("High contrast colors: off");
+  check(bodyClasses.has("contrast") && JSON.parse(store["gypsy-princess-rescue-settings"]).contrast, "contrast saved");
+  docListeners.keydown({key: "F3", preventDefault() {}, target: nodes["#story"]});
+  check(!ctx.__settings.music, "F3 music off");
+  click("Back");
   click("Play the mini games");
   check(buttons().length === 23, "menu size");
   let seed = 1;
@@ -100,6 +158,7 @@ try {
   const saved = JSON.parse(store["gypsy-princess-rescue-players"]);
   check(saved.players.Ann.hash && !JSON.stringify(saved).includes("rose1"), "password stored in the clear");
   await click("Start a new story");
+  skipChapters();
   await click("Approach");
   await click(S().answer ? "True" : "False");
   check(S().place === "quiz" && S().question === 1, "position");
@@ -116,6 +175,7 @@ try {
   ctx.__inputs()[0].value = "rose1";
   await click("Sign in");
   check(S().player === "Ann" && S().question === 1 && ctx.__best().DragonGems === 3, "saved progress not loaded");
+  check(S().level === 3 && S().chapter === 2, "saved level and chapter not loaded");
   await click("Continue my story");
   check(S().stage === "quiz" && nodes["#story"].textContent.startsWith("Welcome back"), "continue at question");
   // Second player and the scoreboard.
@@ -137,10 +197,10 @@ try {
   await click("Back");
   // Manual.
   await click("Instruction manual");
-  check(buttons().length === 26, "manual contents size");
+  check(buttons().length === 29, "manual contents size");
   await click("Welcome and the story");
-  for (let i = 0; i < 25; i++) { check(nodes["#story"].textContent.trim().length > 50, "short manual page"); await click("Next page"); }
-  check(nodes["#status"].textContent.includes("page 1 of 25"), "manual paging");
+  for (let i = 0; i < 28; i++) { check(nodes["#story"].textContent.trim().length > 50, "short manual page"); await click("Next page"); }
+  check(nodes["#status"].textContent.includes("page 1 of 28"), "manual paging");
   await click("Close the manual");
   ctx.__play(10);
   await click("Read the manual page for this game");

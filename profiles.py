@@ -32,7 +32,7 @@ def story_rank(progress):
     """A number for how far a player got in the story, used to break ties."""
     if not progress:
         return 0
-    rank = progress.get("gate", 0)
+    rank = progress.get("gate", 0) + progress.get("chapter", 0) / 20
     if progress.get("rescued"):
         rank += 1 + len(progress.get("journal", [])) / 100
     if progress.get("finished"):
@@ -48,6 +48,9 @@ def story_summary(progress):
     if progress.get("rescued"):
         return f"rescued Marigold and is {progress.get('years', 18)} years old"
     gate = progress.get("gate", 0)
+    chapter = progress.get("chapter", 0)
+    if chapter:
+        return f"finished {chapter} of 10 chapters and passed {gate} of 4 guardians"
     return f"passed {gate} of 4 guardians"
 
 

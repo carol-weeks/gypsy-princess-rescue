@@ -130,26 +130,72 @@ const choices = document.querySelector("#choices");
 const soundToggle = document.querySelector("#sounds-enabled");
 const voiceToggle = document.querySelector("#voice-enabled");
 const volumeControl = document.querySelector("#volume");
+const musicToggle = document.querySelector("#music-enabled");
+const musicVolumeControl = document.querySelector("#music-volume");
 const soundFiles = {
   forest: "../assets/audio/forest-ambience.ogg",
   footsteps: "../assets/audio/forest-footsteps.ogg",
   door: "../assets/audio/cottage-door.ogg",
   dragon: "../assets/audio/dragon-roar.ogg"
 };
+for (const cue of ["correct", "again", "page", "stars", "fanfare", "sparkle", "hint", "hum"]) soundFiles[cue] = `../assets/audio/cues/${cue}.ogg`;
+const CHAPTERS = STORYBOOK.chapters;
+const LEVELS = STORYBOOK.levels;
 const soundPlayer = {
   enabled: false, volume: 0.35, ambience: null, effects: new Set(),
+  musicEnabled: false, musicVolume: 0.3, music: null, song: null,
   stopAmbience() { if (this.ambience) { this.ambience.pause(); this.ambience.currentTime = 0; this.ambience = null; } },
   stopAll() { this.stopAmbience(); for (const audio of this.effects) audio.pause(); this.effects.clear(); },
+  stopMusic() { if (this.music) { this.music.pause(); this.music = null; } },
+  playMusic(name) {
+    this.song = name;
+    if (!this.musicEnabled || !name) return this.stopMusic();
+    if (this.music && this.music.song === name) {
+      // The browser may have blocked the first try until the player pressed something.
+      if (this.music.paused && !document.hidden) { const again = this.music.play(); if (again && again.catch) again.catch(() => {}); }
+      return;
+    }
+    this.stopMusic();
+    const audio = new Audio(`../assets/audio/music/${name}.ogg`);
+    audio.song = name; audio.loop = true; audio.volume = this.musicVolume;
+    this.music = audio;
+    const started = audio.play();
+    if (started && started.catch) started.catch(() => {});
+  },
   play(name, loop = false) {
-    if (!this.enabled) return;
+    if (!this.enabled || !soundFiles[name]) return;
     const audio = new Audio(soundFiles[name]);
     audio.volume = this.volume;
     audio.loop = loop;
     if (loop) { this.stopAmbience(); this.ambience = audio; }
     else { this.effects.add(audio); audio.addEventListener("ended", () => this.effects.delete(audio), {once: true}); }
-    audio.play().catch(() => {});
+    const started = audio.play();
+    if (started && started.catch) started.catch(() => {});
   }
 };
+
+/* Music, sound, text size and colors are remembered on this device. */
+const SETTINGS_KEY = "gypsy-princess-rescue-settings";
+const SETTINGS_DEFAULTS = {music: false, musicVolume: 30, sounds: false, soundVolume: 35, large: false, contrast: false};
+const settings = Object.assign({}, SETTINGS_DEFAULTS);
+try {
+  const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
+  for (const key of Object.keys(SETTINGS_DEFAULTS)) if (typeof saved[key] === typeof SETTINGS_DEFAULTS[key]) settings[key] = saved[key];
+} catch (e) { /* broken settings: use the defaults */ }
+function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { /* storage blocked */ } }
+function applySettings() {
+  soundToggle.checked = settings.sounds; soundPlayer.enabled = settings.sounds;
+  musicToggle.checked = settings.music; soundPlayer.musicEnabled = settings.music;
+  volumeControl.value = String(settings.soundVolume); soundPlayer.volume = settings.soundVolume / 100;
+  musicVolumeControl.value = String(settings.musicVolume); soundPlayer.musicVolume = settings.musicVolume / 100;
+  if (soundPlayer.music) soundPlayer.music.volume = soundPlayer.musicVolume;
+  if (document.body && document.body.classList) {
+    document.body.classList.toggle("large", settings.large);
+    document.body.classList.toggle("contrast", settings.contrast);
+  }
+}
+const cue = name => soundPlayer.play(name);
+const music = name => soundPlayer.playMusic(name);
 
 /* The computer voice speaks only when asked, so it never talks over a screen reader. */
 function say(text, force = false) {
@@ -166,7 +212,10 @@ function stopSpeaking() {
 }
 
 const state = {stage: "intro", place: "start", gate: 0, question: 0, steps: 0, age: 18, journal: [], rescued: false, finished: false,
-  returnStage: "intro", mini: null, miniIndex: 0, player: null, passwordTries: 0};
+  chapter: 0, chapterPlayed: [], level: null, returnStage: "intro", mini: null, miniIndex: 0, player: null, passwordTries: 0};
+const levelName = () => LEVELS[state.level || 2].name;
+const fill = text => text.split("{name}").join(state.player || STORYBOOK.guest_name);
+const gameIndex = key => MINI_GAMES.findIndex(G => G.key === key);
 let best = {};
 let currentText = "";
 let formInputs = [];
@@ -209,58 +258,93 @@ function screen(message, line, buttons, fields = []) {
   autosave();
 }
 
-soundToggle.addEventListener("change", () => {
-  soundPlayer.enabled = soundToggle.checked;
-  if (!soundPlayer.enabled) soundPlayer.stopAll();
+function setSounds(on) {
+  settings.sounds = on; soundToggle.checked = on; soundPlayer.enabled = on; saveSettings();
+  if (!on) soundPlayer.stopAll();
   else if (state.stage === "route" && state.gate >= 1) soundPlayer.play("forest", true);
-});
-volumeControl.addEventListener("input", () => {
-  soundPlayer.volume = Number(volumeControl.value) / 100;
-  if (soundPlayer.ambience) soundPlayer.ambience.volume = soundPlayer.volume;
-  for (const audio of soundPlayer.effects) audio.volume = soundPlayer.volume;
-});
+}
+function setMusic(on) {
+  settings.music = on; musicToggle.checked = on; soundPlayer.musicEnabled = on; saveSettings();
+  soundPlayer.playMusic(soundPlayer.song);
+}
+function setVolume(key, value) {
+  settings[key] = Math.max(0, Math.min(100, Math.round(value)));
+  saveSettings();
+  applySettings();
+  if (key === "soundVolume") {
+    if (soundPlayer.ambience) soundPlayer.ambience.volume = soundPlayer.volume;
+    for (const audio of soundPlayer.effects) audio.volume = soundPlayer.volume;
+  }
+}
+soundToggle.addEventListener("change", () => setSounds(soundToggle.checked));
+musicToggle.addEventListener("change", () => setMusic(musicToggle.checked));
+volumeControl.addEventListener("input", () => setVolume("soundVolume", Number(volumeControl.value)));
+musicVolumeControl.addEventListener("input", () => setVolume("musicVolume", Number(musicVolumeControl.value)));
+applySettings();
+// Pause the music while the game is hidden (another app or tab), and go on when it comes back.
+function pauseGameAudio() { if (soundPlayer.music) soundPlayer.music.pause(); soundPlayer.stopAll(); }
+function resumeGameAudio() {
+  if (soundPlayer.music) { const again = soundPlayer.music.play(); if (again && again.catch) again.catch(() => {}); }
+}
+window.pauseGameAudio = pauseGameAudio;    // the Android app calls these when it goes away and comes back
+window.resumeGameAudio = resumeGameAudio;
+document.addEventListener("visibilitychange", () => (document.hidden ? pauseGameAudio() : resumeGameAudio()));
 
 function intro() {
   state.stage = "intro";
+  music("castle");
   const who = state.player ? `Signed in as ${state.player}; your progress saves by itself.`
     : "Playing as a guest; progress is not saved. Choose Sign in and save progress to keep it.";
   const buttons = hasStory()
     ? [["Continue my story", continueStory], ["Start a new story (replaces the story in progress)", newStory]]
     : [["Begin the adventure", startRoute]];
+  if (!settings.music && !settings.sounds) buttons.push(["Turn on music and sound effects", turnOnAudio]);
   buttons.push(["Play the twenty mini games", openGames],
     [state.player ? `Player: ${state.player}. Save, switch player or sign out` : "Sign in and save progress", accountMenu],
-    ["Scoreboard", () => scoreboard(intro)], ["Instruction manual", () => manualContents(intro)]);
-  screen(`Alternate realm, 1600s. Tab moves; Enter or Space chooses; number keys pick a choice. F1 help, F2 back to the story, Escape stops the computer voice. ${who}`,
+    ["Scoreboard", () => scoreboard(intro)], ["Instruction manual", () => manualContents(intro)],
+    [`Settings: level (${levelName()}), music, sound and text size`, () => settingsMenu(intro)]);
+  screen(`Alternate realm, 1600s. Tab moves; Enter or Space chooses; number keys pick a choice. F1 help, F2 back to the story, F3 music, F4 sound effects, Escape stops the computer voice. ${who}`,
     STORY.intro, buttons);
 }
 
-function startRoute() { route(); }
+function startRoute() {
+  if (state.level === null) chooseLevel(route, true);
+  else route();
+}
 function route() {
+  if (state.gate < STORY.gates.length && chapterDue(state.gate)) return chapterScene();
   state.stage = "route";
   state.place = "route";
+  music(state.chapter ? CHAPTERS[state.chapter - 1].music : "castle");
   if (!soundPlayer.enabled || state.gate < 1) soundPlayer.stopAmbience();
   else { if (!soundPlayer.ambience) soundPlayer.play("forest", true); soundPlayer.play("footsteps"); }
   const buttons = [];
   if (state.gate < STORY.gates.length) buttons.push([`Approach ${STORY.gates[state.gate][0]}`, beginGate]);
-  else buttons.push(["Reach Marigold's cottage", rescue]);
-  buttons.push(["Play the mini games", openGames]);
-  screen(`Guardians passed: ${state.gate} of 4. Correct answers: ${state.steps} of 16.`, STORY.scenes[Math.min(state.gate, 4)], buttons);
+  else buttons.push(["Reach Marigold's cottage", reachCottage]);
+  buttons.push(["Play the mini games", openGames], ...storyTools(route));
+  screen(`Guardians passed: ${state.gate} of 4. Correct answers: ${state.steps} of 16. Chapters finished: ${state.chapter} of ${CHAPTERS.length}.`,
+    STORY.scenes[Math.min(state.gate, 4)], buttons);
 }
 
 function beginGate() { state.question = 0; askGate(""); }
-function askGate(before) {
+function askGate(before, hint = false) {
   state.stage = "quiz";
+  music("guardian");
   const [name, kind, qs] = STORY.gates[state.gate];
   const [statement, answer] = qs[state.question];
   if (state.question === 0 && !before) soundPlayer.play(kind === "Dragon" ? "dragon" : "footsteps");
   state.answer = answer;
   state.place = "quiz";
+  let after = "";
+  if (hint) { cue("hint"); after = `\n\nLilac hums softly and whispers a hint: ${STORYBOOK.hints[state.gate][state.question]}`; }
   screen(`Guardian ${state.gate + 1} of 4: ${name}, the ${kind.toLowerCase()}. Question ${state.question + 1} of 4.`,
-    `${before}${name} blocks the path. True or false: ${statement}`,
-    [["True", () => answerGate(true)], ["False", () => answerGate(false)], ["Take a break in the mini game hall", openGames]]);
+    `${before}${name} blocks the path. True or false: ${statement}${after}`,
+    [["True", () => answerGate(true)], ["False", () => answerGate(false)], ["Ask Lilac for a hint", () => askGate(before, true)],
+     ["Take a break in the mini game hall", openGames]]);
 }
 function answerGate(answer) {
-  if (answer !== state.answer) return askGate("That answer is not correct. The guardian waits patiently. Try this question again; you do not lose progress. ");
+  if (answer !== state.answer) { cue("again"); return askGate("That answer is not correct. The guardian waits patiently. Try this question again; you do not lose progress. "); }
+  cue("correct");
   state.steps++; state.question++;
   if (state.question < 4) return askGate("Correct. You move one step closer to the cottage. ");
   const name = STORY.gates[state.gate][0];
@@ -275,16 +359,18 @@ function rescue() {
   state.stage = "rescue";
   state.place = "rescue";
   state.rescued = true;
+  music("castle");
   soundPlayer.stopAmbience();
   soundPlayer.play("door");
-  screen("Cottage reached. Marigold is safe and free to choose what happens next.", STORY.rescue, [["Begin life after the rescue", life]]);
+  screen("Cottage reached. Marigold is safe and free to choose what happens next.", STORY.rescue, [["Begin life after the rescue", beginLife]]);
 }
 function life() {
   state.stage = "life";
   state.place = "life";
+  music("life");
   const buttons = state.age >= 100 ? [["Finish this life's story", ending]]
     : STORY.life.map(([label, outcome]) => [label, () => lifeChoice(label, outcome)]);
-  buttons.push(["Play the mini games", openGames]);
+  buttons.push(["Play the mini games", openGames], ...storyTools(life));
   screen(`Life story. You are ${state.age}. Chapters so far: ${state.journal.length}.`,
     `You are ${state.age} years old. Choose how you spend this season of life. Your journal records each chapter. Marigold makes her own choices alongside you.`, buttons);
 }
@@ -297,9 +383,127 @@ function ending() {
   state.stage = "ending";
   state.place = "ending";
   state.finished = true;
+  music("ending");
   screen(`The end of your life story. Age ${state.age}. Chapters recorded: ${state.journal.length}.`, endingText(),
-    [["Read my journal", readJournal], ["Start a new story", reset], ["Play the mini games", openGames]]);
+    [["Hear the storybook ending", epilogue], ["Read my journal", readJournal], ["Start a new story", reset],
+     ["Play the mini games", openGames], ...storyTools(ending)]);
 }
+/* ----- the storybook chapters ----- */
+const chapterDue = point => state.chapter < CHAPTERS.length && CHAPTERS[state.chapter].before <= point;
+function chapterScene(full = false, before = "") {
+  state.stage = "chapter";
+  state.place = "chapter";
+  const ch = CHAPTERS[state.chapter];
+  if (!before && !full) cue("page");
+  music(ch.music);
+  soundPlayer.stopAmbience();
+  const short = state.level === 1 && !full;
+  const lines = [], buttons = [];
+  ch.tasks.forEach((task, i) => {
+    const key = ch.games[i], G = MINI_GAMES[gameIndex(key)], done = state.chapterPlayed.includes(key);
+    lines.push(`${i + 1}. ${task} (${G.title}.)${done ? ` Played. Best: ${starsText(best[key] || 0)}.` : ""}`);
+    buttons.push([`${done ? "Play again" : "Play"}: ${G.title}. ${task}`, () => playChapterGame(key)]);
+  });
+  const allDone = ch.games.every(k => state.chapterPlayed.includes(k));
+  buttons.push([allDone ? "Finish this chapter and continue the story"
+    : "Continue the story now (you can play these games later in the mini game hall)", finishChapter]);
+  if (short) buttons.push(["Hear the whole chapter, with more story", () => chapterScene(true)]);
+  buttons.push(["Play the mini games", openGames], ...storyTools(() => chapterScene(full)));
+  screen(`Chapter ${state.chapter + 1} of ${CHAPTERS.length}: ${ch.title}. Level: ${levelName()}.`,
+    `${before}${fill(short ? ch.simple : ch.intro)}\n\nYour tasks in this chapter:\n${lines.join("\n")}`, buttons);
+}
+function playChapterGame(key) { state.returnStage = "chapter"; playGame(gameIndex(key)); }
+function finishChapter() {
+  const ch = CHAPTERS[state.chapter];
+  state.chapter++;
+  state.chapterPlayed = [];
+  state.stage = "chapter_end";
+  state.place = "chapter_end";
+  cue("fanfare");
+  setTimeout(() => cue("sparkle"), 1400);
+  screen(`Chapter ${state.chapter} of ${CHAPTERS.length} finished: ${ch.title}.`,
+    `${fill(ch.outro)}\n\nA keepsake goes into your treasure chest: ${ch.keepsake}. Keepsakes found: ${state.chapter} of ${CHAPTERS.length}.`,
+    [["Continue the journey", continueAfterChapter], ...storyTools(continueAfterChapter).slice(0, 2)]);
+}
+function continueAfterChapter() {
+  if (state.rescued) life();
+  else if (state.gate >= STORY.gates.length) reachCottage();
+  else route();
+}
+function reachCottage() { if (chapterDue(STORY.gates.length)) chapterScene(); else rescue(); }
+function beginLife() { if (chapterDue(STORY.gates.length + 1)) chapterScene(); else life(); }
+function storyTools(back) {
+  return [["Hear the story so far", () => storySoFar(back)], ["My treasure chest", () => treasureChest(back)],
+    ["Settings: level, music, sound and text size", () => settingsMenu(back)]];
+}
+function storySoFar(back) {
+  state.stage = "recap";
+  const parts = [`Here is your story so far, ${fill("{name}")}.`].concat(CHAPTERS.slice(0, state.chapter).map(c => fill(c.recap)));
+  if (!state.chapter) parts.push("Your adventure has only just begun. Queen Sweetpea is waiting for you in the castle.");
+  parts.push(state.rescued ? "You passed all four guardians and helped Marigold leave the vine-covered cottage."
+    : `You have passed ${state.gate} of ${STORY.gates.length} guardians on the way to Marigold's cottage.`);
+  if (state.journal.length) parts.push(`Your life journal has ${state.journal.length} chapters, and you are ${state.age} years old.`);
+  if (state.finished) parts.push("You have finished the whole story.");
+  screen(`The story so far. Chapters finished: ${state.chapter} of ${CHAPTERS.length}.`, parts.join("\n"), [["Back", back]]);
+}
+function treasureChest(back) {
+  state.stage = "chest";
+  cue("sparkle");
+  const found = CHAPTERS.slice(0, state.chapter).map((c, i) => `${i + 1}. ${c.keepsake}, from ${c.title}.`);
+  let text = found.length ? `Your treasure chest holds:\n${found.join("\n")}`
+    : "Your treasure chest is empty for now. Finish a chapter of the story to find your first keepsake.";
+  text += `\n\nKeepsakes: ${state.chapter} of ${CHAPTERS.length}. Mini game stars: ${starsText(totalStars())} of 60.`;
+  screen(`My treasure chest. ${state.chapter} of ${CHAPTERS.length} keepsakes.`, text, [["Back", back]]);
+}
+function epilogue() {
+  state.stage = "ending";
+  music("ending");
+  screen("The storybook ending.", fill(STORYBOOK.epilogue), [["Return to the ending", ending], ["Start a new story", reset]]);
+}
+
+/* ----- levels and settings ----- */
+function chooseLevel(then, first = false) {
+  state.stage = "level";
+  const buttons = [1, 2, 3].map(n => [`${LEVELS[n].name}, ${LEVELS[n].ages}. ${LEVELS[n].about}${state.level === n ? " (your level now)" : ""}`,
+    () => setLevel(n, then)]);
+  if (!first) buttons.push(["Back without changing", then]);
+  screen("Choose your level.", `${first ? "Before the adventure begins, choose your level. " : "Choose your level. "}It changes how the chapters are told and how hard the mini games are. The guardians' questions are the same at every level. You can change the level at any time in Settings, and your story and stars are kept.`, buttons);
+}
+function setLevel(n, then) {
+  state.level = n;
+  autosave();
+  then();
+  statusEl.textContent = `Level set to ${LEVELS[n].name}. ${statusEl.textContent}`;
+}
+function settingsMenu(back, note = "") {
+  state.stage = "settings";
+  const on = v => (v ? "on" : "off");
+  const names = {music: "Music", sounds: "Sound effects", large: "Large text", contrast: "High contrast", musicVolume: "Music volume", soundVolume: "Sound effects volume"};
+  const flip = key => {
+    if (key === "music") setMusic(!settings.music);
+    else if (key === "sounds") setSounds(!settings.sounds);
+    else { settings[key] = !settings[key]; saveSettings(); applySettings(); }
+    settingsMenu(back, `${names[key]} is now ${on(settings[key])}. `);
+  };
+  const volume = (key, step) => { setVolume(key, settings[key] + step); settingsMenu(back, `${names[key]} is now ${settings[key]} percent. `); };
+  screen("Settings.", `${note}Choose a setting to change it. Music, sound, text size and colors are remembered on this device. The level is saved with your player. The music and sound switches and volume sliders are also at the bottom of the page. F3 turns the music on or off, and F4 turns sound effects on or off, at any time.`, [
+    [`Level: ${levelName()}, ${LEVELS[state.level || 2].ages}. Change the level`, () => chooseLevel(() => settingsMenu(back))],
+    [`Music: ${on(settings.music)}. Turn it ${on(!settings.music)}`, () => flip("music")],
+    [`Music louder (now ${settings.musicVolume} percent)`, () => volume("musicVolume", 10)],
+    [`Music softer (now ${settings.musicVolume} percent)`, () => volume("musicVolume", -10)],
+    [`Sound effects: ${on(settings.sounds)}. Turn them ${on(!settings.sounds)}`, () => flip("sounds")],
+    [`Sound effects louder (now ${settings.soundVolume} percent)`, () => volume("soundVolume", 10)],
+    [`Sound effects softer (now ${settings.soundVolume} percent)`, () => volume("soundVolume", -10)],
+    [`Large text: ${on(settings.large)}. Turn it ${on(!settings.large)}`, () => flip("large")],
+    [`High contrast colors: ${on(settings.contrast)}. Turn them ${on(!settings.contrast)}`, () => flip("contrast")],
+    ["Back", back]]);
+}
+function turnOnAudio() {
+  setMusic(true); setSounds(true);
+  intro();
+  statusEl.textContent = `Music and sound effects are on. Change them in Settings, or press F3 and F4. ${statusEl.textContent}`;
+}
+
 function readJournal() {
   screen("Your journal.", state.journal.join(" ") || "No chapters were recorded.", [["Return to the ending", ending]]);
 }
@@ -310,21 +514,23 @@ function reset() {
 
 /* ----- mini games ----- */
 function openGames() {
-  if (!state.stage.startsWith("mini")) state.returnStage = ["route", "quiz", "gate_done", "life", "ending"].includes(state.stage) ? state.stage : "intro";
+  if (!state.stage.startsWith("mini")) state.returnStage = ["route", "quiz", "gate_done", "life", "ending", "chapter"].includes(state.stage) ? state.stage : "intro";
   gameMenu();
 }
 function gameMenu() {
   state.stage = "mini_menu";
+  music("hall");
   state.mini = null;
   const buttons = MINI_GAMES.map((G, i) => [`${G.title}. ${G.kind}. Best: ${starsText(best[G.key] || 0)}.`, () => playGame(i)]);
   buttons.push(["Scoreboard", () => scoreboard(gameMenu)], ["Instruction manual", () => manualContents(gameMenu)], ["Return to the story", returnFromGames]);
-  screen(`Mini game hall. Stars collected: ${totalStars()} of 60.`,
+  screen(`Mini game hall. Stars collected: ${totalStars()} of 60. Level: ${levelName()}.`,
     "Welcome to the mini game hall. There are twenty different games: memory, numbers, words, mazes, strategy, luck and logic. Each game can earn up to three stars, and your best result is saved when you are signed in. Choose a game. The scoreboard, the instruction manual and the way back to the story are at the end of the list.",
     buttons);
 }
 function returnFromGames() {
   const back = state.returnStage;
   if (back === "quiz") askGate("You return to the gate. ");
+  else if (back === "chapter" && state.chapter < CHAPTERS.length) chapterScene(false, "You are back in the story. ");
   else if (back === "route" || back === "gate_done") route();
   else if (back === "life") life();
   else if (back === "ending") ending();
@@ -334,23 +540,25 @@ function playGame(index) {
   state.stage = "mini_game";
   state.miniIndex = index;
   const G = MINI_GAMES[index];
-  state.mini = new G(new Rng());
-  miniTurn(`${G.title}. ${G.rules}`);
+  state.mini = new G(new Rng(), state.level || 2);
+  miniTurn(`${G.title}. ${state.mini.rules}`);
 }
 function miniTurn(before) {
   state.stage = "mini_game";
   const game = state.mini, G = game.constructor;
   const buttons = game.options().map((label, i) => [label, () => miniChoose(i)]);
-  buttons.push(["Hear the rules again", () => miniTurn(G.rules)]);
+  buttons.push(["Hear the rules again", () => miniTurn(game.rules)]);
   buttons.push(["Read the manual page for this game", manualForCurrentGame]);
   buttons.push(["Leave this game", gameMenu]);
-  screen(`Mini game ${state.miniIndex + 1} of 20: ${G.title}.`, `${before}\n\n${game.prompt()}`, buttons);
+  screen(`Mini game ${state.miniIndex + 1} of 20: ${G.title}. Level: ${levelName()}.`, `${before}\n\n${game.prompt()}`, buttons);
 }
 function miniChoose(i) {
   const game = state.mini, G = game.constructor;
   const feedback = game.choose(i);
   if (!game.done) return miniTurn(feedback);
   const stars = game.stars();
+  if (state.returnStage === "chapter" && !state.chapterPlayed.includes(G.key)) state.chapterPlayed.push(G.key);
+  cue(stars ? "stars" : "again");
   let record = "";
   if (stars > (best[G.key] || 0)) { best[G.key] = stars; record = " That is your new best!"; }
   const index = state.miniIndex, next = (index + 1) % MINI_GAMES.length;
@@ -358,7 +566,8 @@ function miniChoose(i) {
   screen(`${G.title} finished. You earned ${starsText(stars)}.`,
     `${feedback}\n\nYou earned ${starsText(stars)} out of 3.${record} Stars collected in the hall: ${totalStars()} of 60.`,
     [["Play this game again", () => playGame(index)], [`Next game: ${MINI_GAMES[next].title}`, () => playGame(next)],
-     ["Choose another mini game", gameMenu], ["Scoreboard", () => scoreboard(gameMenu)], ["Return to the story", returnFromGames]]);
+     ["Choose another mini game", gameMenu], ["Scoreboard", () => scoreboard(gameMenu)],
+     [state.returnStage === "chapter" ? "Back to the chapter" : "Return to the story", returnFromGames]]);
 }
 
 /* ----- players and saving (kept in this browser or phone only) ----- */
@@ -390,7 +599,7 @@ async function hashPassword(password, salt) {
 
 function storyRank(p) {
   if (!p) return 0;
-  let rank = p.gate || 0;
+  let rank = (p.gate || 0) + (p.chapter || 0) / 20;
   if (p.rescued) rank += 1 + (p.journal || []).length / 100;
   if (p.finished) rank += 1;
   return rank;
@@ -399,12 +608,14 @@ function storySummary(p) {
   if (!p) return "has not started the story";
   if (p.finished) return "finished the whole story";
   if (p.rescued) return `rescued Marigold and is ${p.age || 18} years old`;
+  if (p.chapter) return `finished ${p.chapter} of 10 chapters and passed ${p.gate || 0} of 4 guardians`;
   return `passed ${p.gate || 0} of 4 guardians`;
 }
-const hasStory = () => state.place !== "start" || state.steps > 0;
+const hasStory = () => state.place !== "start" || state.steps > 0 || state.chapter > 0;
 function progress() {
   return {place: state.place, gate: state.gate, question: state.question, steps: state.steps, age: state.age,
-    journal: state.journal.slice(), rescued: state.rescued, finished: state.finished};
+    journal: state.journal.slice(), rescued: state.rescued, finished: state.finished,
+    chapter: state.chapter, chapterPlayed: state.chapterPlayed.slice(), level: state.level};
 }
 function savePlayer() {
   const p = state.player && playersData.players[state.player];
@@ -416,7 +627,8 @@ function savePlayer() {
 }
 function autosave() { if (state.player) savePlayer(); }
 function clearStory() {
-  Object.assign(state, {place: "start", gate: 0, question: 0, steps: 0, age: 18, journal: [], rescued: false, finished: false});
+  Object.assign(state, {place: "start", gate: 0, question: 0, steps: 0, age: 18, journal: [], rescued: false, finished: false,
+    chapter: 0, chapterPlayed: []});
 }
 function restore(saved) {
   clearStory();
@@ -425,9 +637,19 @@ function restore(saved) {
   Object.assign(state, {place: saved.place || "start", gate: clamp(saved.gate, 0, 4), question: clamp(saved.question, 0, 3),
     steps: Number(saved.steps) || 0, age: clamp(saved.age || 18, 18, 100), journal: (saved.journal || []).map(String),
     rescued: Boolean(saved.rescued), finished: Boolean(saved.finished)});
+  if ([1, 2, 3].includes(saved.level)) state.level = saved.level;
+  if (Number.isInteger(saved.chapter)) state.chapter = clamp(saved.chapter, 0, CHAPTERS.length);
+  else {
+    // A story saved before the storybook: skip the chapters it has already gone past.
+    const point = state.rescued ? 5 : state.gate;
+    state.chapter = CHAPTERS.filter(c => c.before < point).length;
+  }
+  state.chapterPlayed = (saved.chapterPlayed || []).filter(k => gameIndex(k) >= 0);
 }
 function continueStory() {
   if (state.place === "quiz" && state.gate < STORY.gates.length) askGate("Welcome back. ");
+  else if (state.place === "chapter" && state.chapter < CHAPTERS.length) chapterScene();
+  else if (state.place === "chapter_end") continueAfterChapter();
   else if (state.place === "rescue") rescue();
   else if (state.place === "life") life();
   else if (state.place === "ending") ending();
@@ -537,6 +759,7 @@ function saveNow() {
 function signOut(then) {
   savePlayer();
   state.player = null;
+  state.level = null;
   best = {};
   clearStory();
   (then || intro)();
@@ -607,7 +830,7 @@ function manualContents(back) {
   const buttons = pages.map(([title], i) => [title, () => manualPage(i)]);
   buttons.push(["Close the manual", back]);
   screen("Instruction manual: contents.",
-    `The manual has ${pages.length} pages: five about the game, then one for each of the twenty mini games. Choose a page. On every page you can go to the next or previous page, back to these contents, or close the manual.`,
+    `The manual has ${pages.length} pages: ${MANUAL.chapters.length} about the game, then one for each of the twenty mini games. Choose a page. On every page you can go to the next or previous page, back to these contents, or close the manual.`,
     buttons);
 }
 function manualPage(index) {
@@ -628,7 +851,7 @@ document.querySelector("#stop-speaking").addEventListener("click", stopSpeaking)
 document.addEventListener("keydown", event => {
   if (event.key === "F1") {
     event.preventDefault();
-    const help = "Keyboard help. Tab and Shift Tab move between the story and the choices. Enter or Space chooses. Number keys 1 to 9 and 0 pick choices 1 to 10. F2 moves back to the story. Escape stops the computer voice.";
+    const help = "Keyboard help. Tab and Shift Tab move between the story and the choices. Enter or Space chooses. Number keys 1 to 9 and 0 pick choices 1 to 10. F2 moves back to the story. F3 turns music on or off. F4 turns sound effects on or off. Escape stops the computer voice.";
     statusEl.textContent = help;
     story.textContent = `${help}\n\n${currentText}`;
     story.focus();
@@ -636,6 +859,8 @@ document.addEventListener("keydown", event => {
     return;
   }
   if (event.key === "F2") { event.preventDefault(); story.textContent = currentText; story.focus(); return; }
+  if (event.key === "F3") { event.preventDefault(); setMusic(!settings.music); statusEl.textContent = `Music ${settings.music ? "on" : "off"}.`; return; }
+  if (event.key === "F4") { event.preventDefault(); setSounds(!settings.sounds); statusEl.textContent = `Sound effects ${settings.sounds ? "on" : "off"}.`; return; }
   if (event.key === "Escape") { stopSpeaking(); return; }
   if (event.ctrlKey || event.altKey || event.metaKey) return;
   const target = event.target;
