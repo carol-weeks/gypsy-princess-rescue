@@ -121,5 +121,22 @@ class MiniGameTests(unittest.TestCase):
             self.assertEqual(game.stars(), 3)
 
 
+    def test_every_level_plays_and_level_two_is_classic(self):
+        for level in (1, 2, 3):
+            for seed in range(100):
+                for cls in mg.GAMES:
+                    rng = random.Random(seed)
+                    game = cls(random.Random(seed), level)
+                    play(game, lambda g, o: rng.randrange(len(o)))
+                    self.assertIn(game.stars(), (0, 1, 2, 3))
+                    self.assertNotIn("{", game.rules)
+        for cls in mg.GAMES:
+            self.assertEqual(cls(random.Random(1), 2).rules, cls.rules)
+        self.assertEqual(mg.CornMaze(random.Random(1), 1).SIZE, 3)
+        self.assertEqual(mg.CornMaze(random.Random(1), 3).SIZE, 5)
+        self.assertEqual(mg.CarrotCount(random.Random(1), 1).rounds_total, 4)
+        self.assertEqual(len(mg.BellTowerLock(random.Random(1), 3).code), 4)
+
+
 if __name__ == "__main__":
     unittest.main()

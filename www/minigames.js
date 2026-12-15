@@ -1,7 +1,9 @@
 /* Twenty mini games for The Gypsy Princess Rescue (web, Windows and Android).
    Copyright (C) 2026 Carol. GPL-3.0-or-later. See LICENSE.
    The same games and rules as minigames.py in the desktop version.
-   Each game has prompt(), options(), choose(i) -> feedback, done and stars(). */
+   Each game has rules, prompt(), options(), choose(i) -> feedback, done and stars().
+   Make a game with new G(rng, level). Level 1 is Little Princess (ages 5 to 7),
+   2 is Brave Princess (8 to 12, the classic games), 3 is Royal Princess (13 to adult). */
 "use strict";
 
 class Rng {
@@ -46,13 +48,21 @@ function numberChoices(rng, answer, spread = 2, low = 0) {
 }
 
 class MiniGame {
-  constructor(rng) { this.rng = rng || new Rng(); this.done = false; this.final = ""; }
+  constructor(rng, level) {
+    this.rng = rng || new Rng(); this.difficulty = [1, 2, 3].includes(level) ? level : 2;
+    this.rules = this.constructor.rules; this.done = false; this.final = "";
+  }
   stars() { return 0; }
   finish(text) { this.done = true; this.final = text; return text; }
 }
 
 class QuizGame extends MiniGame {
-  constructor(rng) { super(rng); this.round = 0; this.score = 0; this.total = 5; this.current = this.makeRound(); }
+  constructor(rng, level) {
+    super(rng, level); this.round = 0; this.score = 0; this.total = {1: 4, 2: 5, 3: 6}[this.difficulty];
+    const word = {4: "four", 5: "five", 6: "six"}[this.total];
+    this.rules = this.constructor.rules.replace("Five", cap(word)).replace("five", word);
+    this.current = this.makeRound();
+  }
   prompt() { return `Round ${this.round + 1} of ${this.total}. ${this.current[0]}`; }
   options() { return this.current[1].slice(); }
   choose(i) {
@@ -67,15 +77,20 @@ class QuizGame extends MiniGame {
   }
   stars() {
     const part = this.score / this.total;
-    return part === 1 ? 3 : part >= 0.8 ? 2 : part >= 0.4 ? 1 : 0;
+    return part === 1 ? 3 : part >= 0.75 ? 2 : part >= 0.4 ? 1 : 0;
   }
 }
 
 // 1
 class TweetyEcho extends MiniGame {
-  constructor(rng) { super(rng); this.level = 0; this.score = 0; this.newLevel(); }
+  constructor(rng, level) {
+    super(rng, level); this.firstLength = 1 + this.difficulty;
+    const words = {2: "two", 3: "three", 4: "four", 5: "five", 6: "six"};
+    this.rules = TweetyEcho.rules.replace("from three to five", `from ${words[this.firstLength]} to ${words[this.firstLength + 2]}`);
+    this.level = 0; this.score = 0; this.newLevel();
+  }
   newLevel() {
-    this.sequence = Array.from({length: 3 + this.level}, () => this.rng.choice(TweetyEcho.SOUNDS));
+    this.sequence = Array.from({length: this.firstLength + this.level}, () => this.rng.choice(TweetyEcho.SOUNDS));
     this.showing = true; this.position = 0;
   }
   prompt() {
@@ -106,8 +121,8 @@ Object.assign(TweetyEcho, {key: "BellTowerEcho", title: "Tweety's Echo", kind: "
 // 2
 class CarrotCount extends QuizGame {
   makeRound() {
-    let a = this.rng.randint(3, 15);
-    const b = this.rng.randint(1, 9);
+    let a = this.rng.randint(...{1: [1, 6], 2: [3, 15], 3: [10, 40]}[this.difficulty]);
+    const b = this.rng.randint(...{1: [1, 4], 2: [1, 9], 3: [5, 20]}[this.difficulty]);
     let q, ans, why;
     if (this.rng.random() < 0.5) {
       q = `Bugs Bunny has ${a} carrots and finds ${b} more. How many carrots does he have?`; ans = a + b; why = `${a} plus ${b} is ${a + b}.`;
@@ -141,7 +156,7 @@ class CompassTrail extends QuizGame {
   makeRound() {
     const turnsMap = {"turn right": 1, "turn left": -1, "turn around": 2};
     const start = this.rng.randrange(4);
-    const n = this.rng.randint(2, 3);
+    const n = this.rng.randint(...{1: [1, 2], 2: [2, 3], 3: [3, 4]}[this.difficulty]);
     const turns = Array.from({length: n}, () => this.rng.choice(Object.keys(turnsMap)));
     const end = (((start + turns.reduce((s, t) => s + turnsMap[t], 0)) % 4) + 4) % 4;
     return [`You face ${DIRECTIONS[start].toLowerCase()}. You ${spokenList(turns)}. Which way do you face now?`,
@@ -153,8 +168,14 @@ Object.assign(CompassTrail, {key: "CompassTrail", title: "The Compass Trail", ki
 
 // 5
 class WizardNumber extends MiniGame {
-  constructor(rng) { super(rng); this.secret = this.rng.randint(1, 50); this.low = 1; this.high = 50; this.guesses = 0; this.found = false; }
-  prompt() { return `The number is from ${this.low} to ${this.high}. Guesses left: ${7 - this.guesses}. Choose a guess.`; }
+  constructor(rng, level) {
+    super(rng, level);
+    const top = {1: 20, 2: 50, 3: 100}[this.difficulty];
+    this.limit = {1: 6, 2: 7, 3: 8}[this.difficulty];
+    this.rules = `The wizard thinks of a number from 1 to ${top}. Pick a guess; he tells you higher or lower. You have ${this.limit} guesses. Picking from the middle is a good plan.`;
+    this.secret = this.rng.randint(1, top); this.low = 1; this.high = top; this.guesses = 0; this.found = false;
+  }
+  prompt() { return `The number is from ${this.low} to ${this.high}. Guesses left: ${this.limit - this.guesses}. Choose a guess.`; }
   candidates() {
     const span = this.high - this.low;
     const out = [];
@@ -170,17 +191,23 @@ class WizardNumber extends MiniGame {
     let text;
     if (guess < this.secret) { this.low = guess + 1; text = `${guess} is too low. Go higher.`; }
     else { this.high = guess - 1; text = `${guess} is too high. Go lower.`; }
-    if (this.guesses >= 7) return this.finish(`${text} No guesses left. The number was ${this.secret}.`);
+    if (this.guesses >= this.limit) return this.finish(`${text} No guesses left. The number was ${this.secret}.`);
     return text;
   }
-  stars() { return !this.found ? 0 : this.guesses <= 4 ? 3 : this.guesses <= 6 ? 2 : 1; }
+  stars() { return !this.found ? 0 : this.guesses <= this.limit - 3 ? 3 : this.guesses <= this.limit - 1 ? 2 : 1; }
 }
 Object.assign(WizardNumber, {key: "WizardNumber", title: "The Wizard's Number", kind: "Higher or lower",
   rules: "The wizard thinks of a number from 1 to 50. Pick a guess; he tells you higher or lower. You have 7 guesses. Picking from the middle is a good plan."});
 
 // 6
 class DragonGems extends MiniGame {
-  constructor(rng) { super(rng); this.gems = 15; this.won = false; }
+  constructor(rng, level) {
+    super(rng, level);
+    this.gems = {1: 13, 2: 15, 3: 17}[this.difficulty];
+    this.careless = {1: 0.6, 2: 0.25, 3: 0}[this.difficulty];
+    this.rules = DragonGems.rules.replace("Fifteen", {13: "Thirteen", 15: "Fifteen", 17: "Seventeen"}[this.gems]);
+    this.won = false;
+  }
   prompt() { return `${this.gems} gems are left. How many will you take?`; }
   options() { const o = []; for (let n = 1; n <= Math.min(3, this.gems); n++) o.push(`Take ${plural(n, "gem")}`); return o; }
   choose(i) {
@@ -188,7 +215,7 @@ class DragonGems extends MiniGame {
     this.gems -= take;
     if (this.gems === 0) { this.won = true; return this.finish(`You take ${take} and grab the last gem. You beat the dragon!`); }
     const best = this.gems % 4;
-    const dragon = (best === 0 || this.rng.random() < 0.25) ? this.rng.randint(1, Math.min(3, this.gems)) : best;
+    const dragon = (best === 0 || this.rng.random() < this.careless) ? this.rng.randint(1, Math.min(3, this.gems)) : best;
     this.gems -= dragon;
     const text = `You take ${take}. The dragon takes ${dragon}.`;
     if (this.gems === 0) return this.finish(`${text} The dragon took the last gem and wins. Tip: try to leave the dragon a number of gems that divides by four.`);
@@ -201,10 +228,11 @@ Object.assign(DragonGems, {key: "DragonGems", title: "The Dragon's Gems", kind: 
 
 // 7
 class CornMaze extends MiniGame {
-  constructor(rng) {
-    super(rng);
-    const n = 4;
+  constructor(rng, level) {
+    super(rng, level);
+    const n = {1: 3, 2: 4, 3: 5}[this.difficulty];
     this.size = n;
+    this.rules = CornMaze.rules.replace("four by four", {3: "three by three", 4: "four by four", 5: "five by five"}[n]);
     this.open = {};
     for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) this.open[`${r},${c}`] = new Set();
     const stack = [[0, 0]], seen = new Set(["0,0"]);
@@ -253,8 +281,10 @@ Object.assign(CornMaze, {key: "CornMaze", title: "The Corn Maze", kind: "Maze wa
 
 // 8
 class LetterLantern extends MiniGame {
-  constructor(rng) {
-    super(rng);
+  constructor(rng, level) {
+    super(rng, level);
+    this.allowed = {1: 8, 2: 6, 3: 5}[this.difficulty];
+    this.rules = LetterLantern.rules.replace("Six wrong", `${{8: "Eight", 6: "Six", 5: "Five"}[this.allowed]} wrong`);
     [this.word, this.hint] = this.rng.choice(LetterLantern.WORDS);
     this.guessed = new Set(); this.misses = 0; this.newOffer();
   }
@@ -266,7 +296,7 @@ class LetterLantern extends MiniGame {
     this.offer = offer.concat(this.rng.sample(rest, Math.min(4, rest.length))).sort();
   }
   shown() { return [...this.word].map(ch => this.guessed.has(ch) ? ch.toUpperCase() : "blank").join(", "); }
-  prompt() { return `Clue: ${this.hint}. The word has ${this.word.length} letters: ${this.shown()}. Wrong letters left: ${6 - this.misses}. Choose a letter.`; }
+  prompt() { return `Clue: ${this.hint}. The word has ${this.word.length} letters: ${this.shown()}. Wrong letters left: ${this.allowed - this.misses}. Choose a letter.`; }
   options() { return this.offer.map(ch => ch.toUpperCase()); }
   choose(i) {
     const ch = this.offer[i];
@@ -278,12 +308,12 @@ class LetterLantern extends MiniGame {
     } else {
       this.misses++;
       text = `No ${ch.toUpperCase()} in this word.`;
-      if (this.misses >= 6) return this.finish(`${text} The lanterns went out. The word was ${this.word.toUpperCase()}.`);
+      if (this.misses >= this.allowed) return this.finish(`${text} The lanterns went out. The word was ${this.word.toUpperCase()}.`);
     }
     this.newOffer();
     return text;
   }
-  stars() { return !this.done || this.misses >= 6 ? 0 : this.misses <= 1 ? 3 : this.misses <= 3 ? 2 : 1; }
+  stars() { return !this.done || this.misses >= this.allowed ? 0 : this.misses <= 1 ? 3 : this.misses <= 3 ? 2 : 1; }
 }
 Object.assign(LetterLantern, {key: "LetterLantern", title: "Letter Lanterns", kind: "Guess the word",
   rules: "A hidden word lights up one letter at a time. Each turn, choose a letter. Six wrong letters and the lanterns go out.",
@@ -323,7 +353,8 @@ Object.assign(UnicornHoofbeat, {key: "PatternPath", title: "Unicorn Hoofbeat", k
 // 10
 class OgrePockets extends QuizGame {
   makeRound() {
-    const a = this.rng.randint(2, 12), b = this.rng.randint(2, 9), c = this.rng.randint(1, a + b - 1);
+    const [[a0, a1], [b0, b1]] = {1: [[2, 6], [1, 4]], 2: [[2, 12], [2, 9]], 3: [[10, 30], [5, 15]]}[this.difficulty];
+    const a = this.rng.randint(a0, a1), b = this.rng.randint(b0, b1), c = this.rng.randint(1, a + b - 1);
     const item = this.rng.choice(["a turnip", "a loaf of bread", "a lantern", "a rope", "a pie"]);
     const ans = a + b - c;
     const [opts, idx] = numberChoices(this.rng, ans);
@@ -336,29 +367,35 @@ Object.assign(OgrePockets, {key: "OgrePockets", title: "Ogre's Heavy Pockets", k
 
 // 11
 class BellTowerCode extends MiniGame {
-  constructor(rng) { super(rng); this.code = [0, 0, 0].map(() => this.rng.randint(1, 4)); this.entry = []; this.tries = 0; this.history = []; this.opened = false; }
+  constructor(rng, level) {
+    super(rng, level);
+    [this.length, this.top, this.limit] = {1: [3, 3, 10], 2: [3, 4, 8], 3: [4, 4, 10]}[this.difficulty];
+    this.rules = `The lock has a secret code of ${this.length === 3 ? "three" : "four"} numbers, each from 1 to ${this.top}. Enter a code one number at a time. A bell rings for each number in the right place. A chime sounds for each right number in the wrong place. You have ${this.limit} tries.`;
+    this.code = Array.from({length: this.length}, () => this.rng.randint(1, this.top));
+    this.entry = []; this.tries = 0; this.history = []; this.opened = false;
+  }
   prompt() {
     const soFar = this.entry.length ? this.entry.join(" ") : "nothing yet";
     const past = this.history.length ? ` Earlier tries: ${this.history.join("; ")}.` : "";
-    return `Try ${this.tries + 1} of 8. Number ${this.entry.length + 1} of 3. Entered so far: ${soFar}.${past}`;
+    return `Try ${this.tries + 1} of ${this.limit}. Number ${this.entry.length + 1} of ${this.length}. Entered so far: ${soFar}.${past}`;
   }
-  options() { return ["1", "2", "3", "4"].concat(this.entry.length ? ["Erase last number"] : []); }
+  options() { return Array.from({length: this.top}, (_, k) => String(k + 1)).concat(this.entry.length ? ["Erase last number"] : []); }
   choose(i) {
-    if (i === 4) { this.entry.pop(); return "Erased."; }
+    if (i === this.top) { this.entry.pop(); return "Erased."; }
     this.entry.push(i + 1);
-    if (this.entry.length < 3) return `${i + 1}.`;
+    if (this.entry.length < this.length) return `${i + 1}.`;
     const guess = this.entry; this.entry = []; this.tries++;
     const bells = guess.filter((g, k) => g === this.code[k]).length;
     let common = 0;
-    for (let n = 1; n <= 4; n++) common += Math.min(guess.filter(g => g === n).length, this.code.filter(c => c === n).length);
+    for (let n = 1; n <= this.top; n++) common += Math.min(guess.filter(g => g === n).length, this.code.filter(c => c === n).length);
     const chimes = common - bells, said = guess.join(" ");
-    if (bells === 3) { this.opened = true; return this.finish(`${said}: three bells! The lock opens after ${this.tries} tries.`); }
+    if (bells === this.length) { this.opened = true; return this.finish(`${said}: ${this.length === 3 ? "three" : "four"} bells! The lock opens after ${this.tries} tries.`); }
     const text = `${said}: ${plural(bells, "bell")} and ${plural(chimes, "chime")}.`;
     this.history.push(text.slice(0, -1));
-    if (this.tries >= 8) return this.finish(`${text} The lock stays shut. The code was ${this.code.join(" ")}.`);
+    if (this.tries >= this.limit) return this.finish(`${text} The lock stays shut. The code was ${this.code.join(" ")}.`);
     return text;
   }
-  stars() { return !this.opened ? 0 : this.tries <= 4 ? 3 : this.tries <= 6 ? 2 : 1; }
+  stars() { return !this.opened ? 0 : this.tries <= Math.floor(this.limit / 2) ? 3 : this.tries <= Math.floor(this.limit * 3 / 4) ? 2 : 1; }
 }
 Object.assign(BellTowerCode, {key: "BellTowerLock", title: "The Bell Tower Code", kind: "Code breaker",
   rules: "The lock has a secret code of three numbers, each from 1 to 4. Enter a code one number at a time. A bell rings for each number in the right place. A chime sounds for each right number in the wrong place. You have 8 tries."});
@@ -381,8 +418,12 @@ Object.assign(OddOneOut, {key: "OddOneOut", title: "Odd One Out at the Fair", ki
 
 // 13
 class BookSort extends MiniGame {
-  constructor(rng) { super(rng); this.shelf = 0; this.mistakes = 0; this.newShelf(); }
-  newShelf() { this.left = this.rng.sample(BookSort.BOOKS, 4); this.placed = []; }
+  constructor(rng, level) {
+    super(rng, level); this.perShelf = {1: 3, 2: 4, 3: 5}[this.difficulty];
+    this.rules = BookSort.rules.replace("four books", `${{3: "three", 4: "four", 5: "five"}[this.perShelf]} books`);
+    this.shelf = 0; this.mistakes = 0; this.newShelf();
+  }
+  newShelf() { this.left = this.rng.sample(BookSort.BOOKS, this.perShelf); this.placed = []; }
   prompt() {
     const on = this.placed.length ? `On the shelf: ${this.placed.join(", ")}. ` : "";
     return `Shelf ${this.shelf + 1} of 3. ${on}Which book comes next in alphabetical order?`;
@@ -397,7 +438,7 @@ class BookSort extends MiniGame {
     this.placed.push(right);
     if (this.left.length === 1) {
       this.placed.push(this.left.pop());
-      text += ` ${this.placed[3]} goes last. Shelf done: ${this.placed.join(", ")}.`;
+      text += ` ${this.placed[this.placed.length - 1]} goes last. Shelf done: ${this.placed.join(", ")}.`;
       this.shelf++;
       if (this.shelf === 3) return this.finish(`${text} All shelves filled with ${this.mistakes} mistakes.`);
       this.newShelf();
@@ -433,7 +474,7 @@ Object.assign(CaveRiddles, {key: "CaveRiddles", title: "Dragon's Cave Riddles", 
 
 // 15
 class DragonHoard extends MiniGame {
-  constructor(rng) { super(rng); this.night = 1; this.bag = 0; this.total = 0; }
+  constructor(rng, level) { super(rng, level); this.wake = {1: 0.12, 2: 0.2, 3: 0.25}[this.difficulty]; this.night = 1; this.bag = 0; this.total = 0; }
   prompt() { return `Night ${this.night} of 5. Gold in your bag tonight: ${this.bag}. Gold safe at home: ${this.total}.`; }
   options() { return ["Grab more gold"].concat(this.bag ? [`Sneak home with ${this.bag} gold`] : []); }
   endNight(text) {
@@ -443,7 +484,7 @@ class DragonHoard extends MiniGame {
   }
   choose(i) {
     if (i === 1) { this.total += this.bag; return this.endNight(`You tiptoe home with ${this.bag} gold.`); }
-    if (this.rng.random() < 0.2) return this.endNight(`The dragon wakes up and roars! You drop ${this.bag} gold and run.`);
+    if (this.rng.random() < this.wake) return this.endNight(`The dragon wakes up and roars! You drop ${this.bag} gold and run.`);
     const grab = this.rng.randint(1, 6);
     this.bag += grab;
     return `You grab ${grab} gold. The dragon is still snoring.`;
@@ -474,7 +515,7 @@ Object.assign(GardenShapes, {key: "GardenShapes", title: "Garden Shape Hunt", ki
 class Clockmaker extends QuizGame {
   makeRound() {
     const say = h => `${h} o'clock`;
-    const start = this.rng.randint(1, 12), hours = this.rng.randint(1, 6), later = this.rng.random() < 0.6;
+    const start = this.rng.randint(1, 12), hours = this.rng.randint(1, {1: 3, 2: 6, 3: 11}[this.difficulty]), later = this.rng.random() < 0.6;
     const end = ((((start - 1 + (later ? hours : -hours)) % 12) + 12) % 12) + 1;
     const near = [...new Set([-2, -1, 1, 2].map(d => ((((end - 1 + d) % 12) + 12) % 12) + 1))].filter(v => v !== end);
     const opts = this.rng.shuffle(this.rng.sample(near, 2).concat([end]));
@@ -487,18 +528,20 @@ Object.assign(Clockmaker, {key: "Clockmaker", title: "Clockmaker's Minute", kind
 
 // 18
 class HotAndCold extends MiniGame {
-  constructor(rng) {
-    super(rng);
+  constructor(rng, level) {
+    super(rng, level);
+    [this.size, this.limit] = {1: [4, 12], 2: [5, 14], 3: [6, 18]}[this.difficulty];
+    this.rules = HotAndCold.rules.replace("five by five", {4: "four by four", 5: "five by five", 6: "six by six"}[this.size]).replace("14 turns", `${this.limit} turns`);
     const cells = [];
-    for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) if (r || c) cells.push([r, c]);
+    for (let r = 0; r < this.size; r++) for (let c = 0; c < this.size; c++) if (r || c) cells.push([r, c]);
     this.treasure = this.rng.choice(cells); this.pos = [0, 0]; this.turns = 0; this.found = false;
   }
   distance(p) { return Math.abs(p[0] - this.treasure[0]) + Math.abs(p[1] - this.treasure[1]); }
   ways() {
     const [r, c] = this.pos;
-    return DIRECTIONS.filter(d => r + STEP[d][0] >= 0 && r + STEP[d][0] < 5 && c + STEP[d][1] >= 0 && c + STEP[d][1] < 5);
+    return DIRECTIONS.filter(d => r + STEP[d][0] >= 0 && r + STEP[d][0] < this.size && c + STEP[d][1] >= 0 && c + STEP[d][1] < this.size);
   }
-  prompt() { return `You stand in row ${this.pos[0] + 1}, column ${this.pos[1] + 1}. Turns left: ${14 - this.turns}.`; }
+  prompt() { return `You stand in row ${this.pos[0] + 1}, column ${this.pos[1] + 1}. Turns left: ${this.limit - this.turns}.`; }
   options() { return this.ways().map(w => `Walk ${w.toLowerCase()}`).concat(["Dig here"]); }
   choose(i) {
     this.turns++;
@@ -514,20 +557,20 @@ class HotAndCold extends MiniGame {
       const feel = after === 0 ? "Very hot! You feel something under your feet." : after < before ? "Warmer!" : "Colder.";
       text = `You walk ${d.toLowerCase()}. ${feel}`;
     }
-    if (this.turns >= 14) return this.finish(`${text} Out of turns. The treasure was in row ${this.treasure[0] + 1}, column ${this.treasure[1] + 1}.`);
+    if (this.turns >= this.limit) return this.finish(`${text} Out of turns. The treasure was in row ${this.treasure[0] + 1}, column ${this.treasure[1] + 1}.`);
     return text;
   }
-  stars() { return !this.found ? 0 : this.turns <= 9 ? 3 : this.turns <= 12 ? 2 : 1; }
+  stars() { return !this.found ? 0 : this.turns <= this.limit - 5 ? 3 : this.turns <= this.limit - 2 ? 2 : 1; }
 }
 Object.assign(HotAndCold, {key: "HotAndCold", title: "Hot and Cold Treasure", kind: "Search the field",
   rules: "A treasure is buried in a five by five field. You start in the north-west corner. Walk and listen: warmer means closer, colder means farther. Dig when you think you are on it. You have 14 turns."});
 
 // 19
 class HelpfulPotion extends MiniGame {
-  constructor(rng) { super(rng); this.potion = 0; this.points = 0; this.newPotion(); }
+  constructor(rng, level) { super(rng, level); this.targetRange = {1: [5, 10], 2: [8, 15], 3: [12, 22]}[this.difficulty]; this.potion = 0; this.points = 0; this.newPotion(); }
   newPotion() {
     this.spoons = this.rng.choice([[1, 3, 4], [1, 4, 5], [2, 3, 5], [1, 2, 5], [1, 5, 6]]);
-    this.target = this.rng.randint(8, 15); this.level = 0; this.used = 0;
+    this.target = this.rng.randint(...this.targetRange); this.level = 0; this.used = 0;
     const best = [0];
     for (let t = 1; t <= this.target; t++) {
       best[t] = 99;
@@ -560,14 +603,17 @@ Object.assign(HelpfulPotion, {key: "PotionMeasure", title: "The Helpful Potion",
 
 // 20
 class CardPairs extends MiniGame {
-  constructor(rng) {
-    super(rng);
-    const pics = this.rng.sample(["crown", "rose", "key", "dragon", "harp", "moon"], 4);
+  constructor(rng, level) {
+    super(rng, level);
+    this.pairs = {1: 3, 2: 4, 3: 5}[this.difficulty];
+    const n = this.pairs * 2, words = {3: "three", 4: "four", 5: "five", 6: "Six", 8: "Eight", 10: "Ten"};
+    this.rules = `${words[n]} cards lie face down, numbered 1 to ${n}. Turn over two cards each turn. If they match, they stay face up. Find all ${words[this.pairs]} pairs in as few turns as you can.`;
+    const pics = this.rng.sample(["crown", "rose", "key", "dragon", "harp", "moon"], this.pairs);
     this.cards = this.rng.shuffle(pics.concat(pics)); this.matched = new Set(); this.first = null; this.turns = 0;
   }
-  hidden() { const h = []; for (let k = 0; k < 8; k++) if (!this.matched.has(k) && k !== this.first) h.push(k); return h; }
+  hidden() { const h = []; for (let k = 0; k < this.pairs * 2; k++) if (!this.matched.has(k) && k !== this.first) h.push(k); return h; }
   prompt() {
-    if (this.first === null) return `Turn ${this.turns + 1}. Pairs found: ${this.matched.size / 2} of 4. Choose the first card.`;
+    if (this.first === null) return `Turn ${this.turns + 1}. Pairs found: ${this.matched.size / 2} of ${this.pairs}. Choose the first card.`;
     return `Card ${this.first + 1} shows a ${this.cards[this.first]}. Choose the second card.`;
   }
   options() { return this.hidden().map(k => `Card ${k + 1}`); }
@@ -578,12 +624,12 @@ class CardPairs extends MiniGame {
     if (this.cards[a] === this.cards[k]) {
       this.matched.add(a); this.matched.add(k);
       const text = `Card ${k + 1} is also a ${this.cards[k]}. A match!`;
-      if (this.matched.size === 8) return this.finish(`${text} All pairs found in ${this.turns} turns.`);
+      if (this.matched.size === this.pairs * 2) return this.finish(`${text} All pairs found in ${this.turns} turns.`);
       return text;
     }
     return `Card ${k + 1} is a ${this.cards[k]}. No match. Card ${a + 1} was a ${this.cards[a]}. Both turn face down.`;
   }
-  stars() { return !this.done ? 0 : this.turns <= 6 ? 3 : this.turns <= 9 ? 2 : 1; }
+  stars() { return !this.done ? 0 : this.turns <= this.pairs + 2 ? 3 : this.turns <= this.pairs + 5 ? 2 : 1; }
 }
 Object.assign(CardPairs, {key: "MemoryPairs", title: "Queen Sweetpea's Card Pairs", kind: "Matching pairs",
   rules: "Eight cards lie face down, numbered 1 to 8. Turn over two cards each turn. If they match, they stay face up. Find all four pairs in as few turns as you can."});

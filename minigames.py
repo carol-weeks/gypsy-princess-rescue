@@ -8,7 +8,12 @@ Every game is plain text plus a short list of choices, so it works the same
 with a screen reader, with the keyboard, or with a mouse. Nothing here uses
 GTK, which keeps the rules easy to test.
 
+Each game is made with GameClass(rng, level). The level is 1 (Little Princess,
+ages 5 to 7), 2 (Brave Princess, ages 8 to 12, the classic games) or 3 (Royal
+Princess, ages 13 to adult). Level 2 plays exactly as the games always have.
+
 Each game offers:
+  rules         the rules for this level
   prompt()      the text to show or read now
   options()     the labels of the choices
   choose(i)     play choice i; returns feedback text
@@ -43,8 +48,9 @@ class MiniGame:
     kind = ""
     rules = ""
 
-    def __init__(self, rng=None):
+    def __init__(self, rng=None, level=2):
         self.rng = rng or random.Random()
+        self.difficulty = level if level in (1, 2, 3) else 2
         self.done = False
         self.final = ""
 
@@ -61,9 +67,14 @@ class QuizGame(MiniGame):
     """Several rounds of one question each, made fresh every time."""
 
     rounds_total = 5
+    ROUNDS = {1: 4, 2: 5, 3: 6}
+    NUMBER_WORDS = {4: "four", 5: "five", 6: "six"}
 
-    def __init__(self, rng=None):
-        super().__init__(rng)
+    def __init__(self, rng=None, level=2):
+        super().__init__(rng, level)
+        self.rounds_total = self.ROUNDS[self.difficulty]
+        word = self.NUMBER_WORDS[self.rounds_total]
+        self.rules = type(self).rules.replace("Five", word.capitalize()).replace("five", word)
         self.round = 0
         self.score = 0
         self.current = self.make_round()
@@ -93,7 +104,7 @@ class QuizGame(MiniGame):
 
     def stars(self):
         part = self.score / self.rounds_total
-        return 3 if part == 1 else 2 if part >= 0.8 else 1 if part >= 0.4 else 0
+        return 3 if part == 1 else 2 if part >= 0.75 else 1 if part >= 0.4 else 0
 
 
 # 1 ---------------------------------------------------------------------------
@@ -104,14 +115,18 @@ class BellTowerEcho(MiniGame):
              "then choose the sounds in the same order. The list grows from three to five sounds.")
     SOUNDS = ["Bell", "Bird", "Drum", "Harp"]
 
-    def __init__(self, rng=None):
-        super().__init__(rng)
+    def __init__(self, rng=None, level=2):
+        super().__init__(rng, level)
+        self.first_length = 1 + self.difficulty
+        words = {2: "two", 3: "three", 4: "four", 5: "five", 6: "six"}
+        self.rules = type(self).rules.replace(
+            "from three to five", f"from {words[self.first_length]} to {words[self.first_length + 2]}")
         self.level = 0
         self.score = 0
         self.new_level()
 
     def new_level(self):
-        self.sequence = [self.rng.choice(self.SOUNDS) for _ in range(3 + self.level)]
+        self.sequence = [self.rng.choice(self.SOUNDS) for _ in range(self.first_length + self.level)]
         self.showing = True
         self.position = 0
 
@@ -154,8 +169,8 @@ class CarrotCount(QuizGame):
     rules = "Bugs Bunny counts his carrots five times. Choose the right number."
 
     def make_round(self):
-        a = self.rng.randint(3, 15)
-        b = self.rng.randint(1, 9)
+        a = self.rng.randint(*{1: (1, 6), 2: (3, 15), 3: (10, 40)}[self.difficulty])
+        b = self.rng.randint(*{1: (1, 4), 2: (1, 9), 3: (5, 20)}[self.difficulty])
         if self.rng.random() < 0.5:
             q = f"Bugs Bunny has {a} carrots and finds {b} more. How many carrots does he have?"
             ans, why = a + b, f"{a} plus {b} is {a + b}."
@@ -196,7 +211,8 @@ class CompassTrail(QuizGame):
 
     def make_round(self):
         start = self.rng.randrange(4)
-        turns = [self.rng.choice(list(self.TURNS)) for _ in range(self.rng.randint(2, 3))]
+        lo, hi = {1: (1, 2), 2: (2, 3), 3: (3, 4)}[self.difficulty]
+        turns = [self.rng.choice(list(self.TURNS)) for _ in range(self.rng.randint(lo, hi))]
         end = (start + sum(self.TURNS[t] for t in turns)) % 4
         q = (f"You face {DIRECTIONS[start].lower()}. You {spoken_list(turns)}. "
              "Which way do you face now?")
@@ -211,10 +227,14 @@ class WizardNumber(MiniGame):
              "higher or lower. You have 7 guesses. Picking from the middle is a good plan.")
     LIMIT = 7
 
-    def __init__(self, rng=None):
-        super().__init__(rng)
-        self.secret = self.rng.randint(1, 50)
-        self.low, self.high = 1, 50
+    def __init__(self, rng=None, level=2):
+        super().__init__(rng, level)
+        top = {1: 20, 2: 50, 3: 100}[self.difficulty]
+        self.LIMIT = {1: 6, 2: 7, 3: 8}[self.difficulty]
+        self.rules = (f"The wizard thinks of a number from 1 to {top}. Pick a guess; he tells you "
+                      f"higher or lower. You have {self.LIMIT} guesses. Picking from the middle is a good plan.")
+        self.secret = self.rng.randint(1, top)
+        self.low, self.high = 1, top
         self.guesses = 0
         self.found = False
 
@@ -250,7 +270,7 @@ class WizardNumber(MiniGame):
     def stars(self):
         if not self.found:
             return 0
-        return 3 if self.guesses <= 4 else 2 if self.guesses <= 6 else 1
+        return 3 if self.guesses <= self.LIMIT - 3 else 2 if self.guesses <= self.LIMIT - 1 else 1
 
 
 # 6 ---------------------------------------------------------------------------
@@ -260,9 +280,12 @@ class DragonGems(MiniGame):
     rules = ("Fifteen gems lie on the table. You and the dragon take turns taking 1, 2 or 3 gems. "
              "Whoever takes the last gem wins. You go first.")
 
-    def __init__(self, rng=None):
-        super().__init__(rng)
-        self.gems = 15
+    def __init__(self, rng=None, level=2):
+        super().__init__(rng, level)
+        self.gems = {1: 13, 2: 15, 3: 17}[self.difficulty]
+        self.careless = {1: 0.6, 2: 0.25, 3: 0.0}[self.difficulty]
+        words = {13: "Thirteen", 15: "Fifteen", 17: "Seventeen"}
+        self.rules = type(self).rules.replace("Fifteen", words[self.gems])
         self.won = False
 
     def prompt(self):
@@ -278,7 +301,7 @@ class DragonGems(MiniGame):
             self.won = True
             return self.finish(f"You take {take} and grab the last gem. You beat the dragon!")
         best = self.gems % 4
-        if best == 0 or self.rng.random() < 0.25:
+        if best == 0 or self.rng.random() < self.careless:
             dragon = self.rng.randint(1, min(3, self.gems))
         else:
             dragon = best
@@ -301,9 +324,11 @@ class CornMaze(MiniGame):
              "south-east corner. Each step, you hear which ways are open. Find the exit.")
     SIZE = 4
 
-    def __init__(self, rng=None):
-        super().__init__(rng)
-        n = self.SIZE
+    def __init__(self, rng=None, level=2):
+        super().__init__(rng, level)
+        self.SIZE = n = {1: 3, 2: 4, 3: 5}[self.difficulty]
+        words = {3: "three by three", 4: "four by four", 5: "five by five"}
+        self.rules = type(self).rules.replace("four by four", words[n])
         self.open = {(r, c): set() for r in range(n) for c in range(n)}
         stack, seen = [(0, 0)], {(0, 0)}
         while stack:
@@ -377,8 +402,11 @@ class LetterLantern(MiniGame):
              ("bridge", "you cross a river on it"), ("crown", "a queen wears it")]
     LETTERS = "abcdefghijklmnopqrstuvwxyz"
 
-    def __init__(self, rng=None):
-        super().__init__(rng)
+    def __init__(self, rng=None, level=2):
+        super().__init__(rng, level)
+        self.allowed = {1: 8, 2: 6, 3: 5}[self.difficulty]
+        words = {8: "Eight", 6: "Six", 5: "Five"}
+        self.rules = type(self).rules.replace("Six wrong", f"{words[self.allowed]} wrong")
         self.word, self.hint = self.rng.choice(self.WORDS)
         self.guessed = set()
         self.misses = 0
@@ -400,7 +428,7 @@ class LetterLantern(MiniGame):
 
     def prompt(self):
         return (f"Clue: {self.hint}. The word has {len(self.word)} letters: {self.shown()}. "
-                f"Wrong letters left: {6 - self.misses}. Choose a letter.")
+                f"Wrong letters left: {self.allowed - self.misses}. Choose a letter.")
 
     def options(self):
         return [ch.upper() for ch in self.offer]
@@ -415,13 +443,13 @@ class LetterLantern(MiniGame):
         else:
             self.misses += 1
             text = f"No {ch.upper()} in this word."
-            if self.misses >= 6:
+            if self.misses >= self.allowed:
                 return self.finish(f"{text} The lanterns went out. The word was {self.word.upper()}.")
         self.new_offer()
         return text
 
     def stars(self):
-        if not self.done or self.misses >= 6:
+        if not self.done or self.misses >= self.allowed:
             return 0
         return 3 if self.misses <= 1 else 2 if self.misses <= 3 else 1
 
@@ -469,7 +497,8 @@ class OgrePockets(QuizGame):
     rules = "The ogre counts his coins in two steps. Work out how many he has. Five rounds."
 
     def make_round(self):
-        a, b = self.rng.randint(2, 12), self.rng.randint(2, 9)
+        (a0, a1), (b0, b1) = {1: ((2, 6), (1, 4)), 2: ((2, 12), (2, 9)), 3: ((10, 30), (5, 15))}[self.difficulty]
+        a, b = self.rng.randint(a0, a1), self.rng.randint(b0, b1)
         c = self.rng.randint(1, a + b - 1)
         item = self.rng.choice(["a turnip", "a loaf of bread", "a lantern", "a rope", "a pie"])
         q = f"The ogre has {a} coins. He finds {b} more, then spends {c} on {item}. How many coins now?"
@@ -487,9 +516,14 @@ class BellTowerLock(MiniGame):
              "for each right number in the wrong place. You have 8 tries.")
     LIMIT = 8
 
-    def __init__(self, rng=None):
-        super().__init__(rng)
-        self.code = [self.rng.randint(1, 4) for _ in range(3)]
+    def __init__(self, rng=None, level=2):
+        super().__init__(rng, level)
+        self.length, self.top, self.LIMIT = {1: (3, 3, 10), 2: (3, 4, 8), 3: (4, 4, 10)}[self.difficulty]
+        words = {3: "three", 4: "four"}
+        self.rules = (f"The lock has a secret code of {words[self.length]} numbers, each from 1 to {self.top}. "
+                      "Enter a code one number at a time. A bell rings for each number in the right place. "
+                      f"A chime sounds for each right number in the wrong place. You have {self.LIMIT} tries.")
+        self.code = [self.rng.randint(1, self.top) for _ in range(self.length)]
         self.entry = []
         self.tries = 0
         self.history = []
@@ -498,28 +532,28 @@ class BellTowerLock(MiniGame):
     def prompt(self):
         so_far = " ".join(map(str, self.entry)) if self.entry else "nothing yet"
         past = (" Earlier tries: " + "; ".join(self.history) + ".") if self.history else ""
-        return (f"Try {self.tries + 1} of {self.LIMIT}. Number {len(self.entry) + 1} of 3. "
+        return (f"Try {self.tries + 1} of {self.LIMIT}. Number {len(self.entry) + 1} of {self.length}. "
                 f"Entered so far: {so_far}.{past}")
 
     def options(self):
-        return ["1", "2", "3", "4"] + (["Erase last number"] if self.entry else [])
+        return [str(n) for n in range(1, self.top + 1)] + (["Erase last number"] if self.entry else [])
 
     def choose(self, i):
-        if i == 4:
+        if i == self.top:
             self.entry.pop()
             return "Erased."
         self.entry.append(i + 1)
-        if len(self.entry) < 3:
+        if len(self.entry) < self.length:
             return f"{i + 1}."
         guess, self.entry = self.entry, []
         self.tries += 1
         bells = sum(g == c for g, c in zip(guess, self.code))
-        common = sum(min(guess.count(n), self.code.count(n)) for n in range(1, 5))
+        common = sum(min(guess.count(n), self.code.count(n)) for n in range(1, self.top + 1))
         chimes = common - bells
         said = " ".join(map(str, guess))
-        if bells == 3:
+        if bells == self.length:
             self.opened = True
-            return self.finish(f"{said}: three bells! The lock opens after {self.tries} tries.")
+            return self.finish(f"{said}: {'three' if self.length == 3 else 'four'} bells! The lock opens after {self.tries} tries.")
         text = (f"{said}: {bells} bell" + ("" if bells == 1 else "s") +
                 f" and {chimes} chime" + ("" if chimes == 1 else "s") + ".")
         self.history.append(text.rstrip("."))
@@ -530,7 +564,7 @@ class BellTowerLock(MiniGame):
     def stars(self):
         if not self.opened:
             return 0
-        return 3 if self.tries <= 4 else 2 if self.tries <= 6 else 1
+        return 3 if self.tries <= self.LIMIT // 2 else 2 if self.tries <= self.LIMIT * 3 // 4 else 1
 
 
 # 12 --------------------------------------------------------------------------
@@ -567,14 +601,17 @@ class LibraryShelf(MiniGame):
              "Islands", "Jewels", "Knights", "Lanterns", "Maps", "Nests", "Owls", "Ponies",
              "Queens", "Rivers", "Stars", "Towers", "Unicorns", "Violets", "Wolves"]
 
-    def __init__(self, rng=None):
-        super().__init__(rng)
+    def __init__(self, rng=None, level=2):
+        super().__init__(rng, level)
+        self.per_shelf = {1: 3, 2: 4, 3: 5}[self.difficulty]
+        words = {3: "three", 4: "four", 5: "five"}
+        self.rules = type(self).rules.replace("four books", f"{words[self.per_shelf]} books")
         self.shelf_no = 0
         self.mistakes = 0
         self.new_shelf()
 
     def new_shelf(self):
-        self.left = self.rng.sample(self.BOOKS, 4)
+        self.left = self.rng.sample(self.BOOKS, self.per_shelf)
         self.placed = []
 
     def prompt(self):
@@ -648,8 +685,9 @@ class DragonHoard(MiniGame):
              "time. Sneak home to keep it. But each grab may wake the dragon, and then you drop "
              "everything from that night. Bring home 25 gold for three stars.")
 
-    def __init__(self, rng=None):
-        super().__init__(rng)
+    def __init__(self, rng=None, level=2):
+        super().__init__(rng, level)
+        self.wake = {1: 0.12, 2: 0.2, 3: 0.25}[self.difficulty]
         self.night = 1
         self.bag = 0
         self.total = 0
@@ -672,7 +710,7 @@ class DragonHoard(MiniGame):
         if i == 1:
             self.total += self.bag
             return self.end_night(f"You tiptoe home with {self.bag} gold.")
-        if self.rng.random() < 0.2:
+        if self.rng.random() < self.wake:
             return self.end_night(f"The dragon wakes up and roars! You drop {self.bag} gold and run.")
         grab = self.rng.randint(1, 6)
         self.bag += grab
@@ -719,7 +757,7 @@ class Clockmaker(QuizGame):
 
     def make_round(self):
         start = self.rng.randint(1, 12)
-        hours = self.rng.randint(1, 6)
+        hours = self.rng.randint(1, {1: 3, 2: 6, 3: 11}[self.difficulty])
         later = self.rng.random() < 0.6
         end = (start - 1 + (hours if later else -hours)) % 12 + 1
         q = (f"The clock shows {self.say(start)}. What time is it {hours} hour"
@@ -740,8 +778,12 @@ class HotAndCold(MiniGame):
     SIZE = 5
     LIMIT = 14
 
-    def __init__(self, rng=None):
-        super().__init__(rng)
+    def __init__(self, rng=None, level=2):
+        super().__init__(rng, level)
+        self.SIZE, self.LIMIT = {1: (4, 12), 2: (5, 14), 3: (6, 18)}[self.difficulty]
+        words = {4: "four by four", 5: "five by five", 6: "six by six"}
+        self.rules = (type(self).rules.replace("five by five", words[self.SIZE])
+                      .replace("14 turns", f"{self.LIMIT} turns"))
         cells = [(r, c) for r in range(self.SIZE) for c in range(self.SIZE) if (r, c) != (0, 0)]
         self.treasure = self.rng.choice(cells)
         self.pos = (0, 0)
@@ -788,7 +830,7 @@ class HotAndCold(MiniGame):
     def stars(self):
         if not self.found:
             return 0
-        return 3 if self.turns <= 9 else 2 if self.turns <= 12 else 1
+        return 3 if self.turns <= self.LIMIT - 5 else 2 if self.turns <= self.LIMIT - 2 else 1
 
 
 # 19 --------------------------------------------------------------------------
@@ -798,15 +840,16 @@ class PotionMeasure(MiniGame):
     rules = ("Fill the cauldron to exactly the right number of drops using three spoons of different "
              "sizes. If you go over, the potion spoils. Fewer spoonfuls earn more points. Three potions.")
 
-    def __init__(self, rng=None):
-        super().__init__(rng)
+    def __init__(self, rng=None, level=2):
+        super().__init__(rng, level)
+        self.target_range = {1: (5, 10), 2: (8, 15), 3: (12, 22)}[self.difficulty]
         self.potion = 0
         self.points = 0
         self.new_potion()
 
     def new_potion(self):
         self.spoons = self.rng.choice([[1, 3, 4], [1, 4, 5], [2, 3, 5], [1, 2, 5], [1, 5, 6]])
-        self.target = self.rng.randint(8, 15)
+        self.target = self.rng.randint(*self.target_range)
         self.level = 0
         self.used = 0
         best = [0] + [99] * self.target
@@ -861,9 +904,14 @@ class MemoryPairs(MiniGame):
              "match, they stay face up. Find all four pairs in as few turns as you can.")
     PICTURES = ["crown", "rose", "key", "dragon", "harp", "moon"]
 
-    def __init__(self, rng=None):
-        super().__init__(rng)
-        pics = self.rng.sample(self.PICTURES, 4) * 2
+    def __init__(self, rng=None, level=2):
+        super().__init__(rng, level)
+        self.pairs = {1: 3, 2: 4, 3: 5}[self.difficulty]
+        n = self.pairs * 2
+        words = {3: "three", 4: "four", 5: "five", 6: "Six", 8: "Eight", 10: "Ten"}
+        self.rules = (f"{words[n]} cards lie face down, numbered 1 to {n}. Turn over two cards each turn. If they "
+                      f"match, they stay face up. Find all {words[self.pairs]} pairs in as few turns as you can.")
+        pics = self.rng.sample(self.PICTURES, self.pairs) * 2
         self.rng.shuffle(pics)
         self.cards = pics
         self.matched = set()
@@ -871,12 +919,12 @@ class MemoryPairs(MiniGame):
         self.turns = 0
 
     def hidden(self):
-        return [k for k in range(8) if k not in self.matched and k != self.first]
+        return [k for k in range(self.pairs * 2) if k not in self.matched and k != self.first]
 
     def prompt(self):
         pairs = len(self.matched) // 2
         if self.first is None:
-            return f"Turn {self.turns + 1}. Pairs found: {pairs} of 4. Choose the first card."
+            return f"Turn {self.turns + 1}. Pairs found: {pairs} of {self.pairs}. Choose the first card."
         return f"Card {self.first + 1} shows a {self.cards[self.first]}. Choose the second card."
 
     def options(self):
@@ -892,7 +940,7 @@ class MemoryPairs(MiniGame):
         if self.cards[a] == self.cards[k]:
             self.matched |= {a, k}
             text = f"Card {k + 1} is also a {self.cards[k]}. A match!"
-            if len(self.matched) == 8:
+            if len(self.matched) == self.pairs * 2:
                 return self.finish(f"{text} All pairs found in {self.turns} turns.")
             return text
         return (f"Card {k + 1} is a {self.cards[k]}. No match. "
@@ -901,7 +949,7 @@ class MemoryPairs(MiniGame):
     def stars(self):
         if not self.done:
             return 0
-        return 3 if self.turns <= 6 else 2 if self.turns <= 9 else 1
+        return 3 if self.turns <= self.pairs + 2 else 2 if self.turns <= self.pairs + 5 else 1
 
 
 GAMES = [BellTowerEcho, CarrotCount, RhymeRace, CompassTrail, WizardNumber,

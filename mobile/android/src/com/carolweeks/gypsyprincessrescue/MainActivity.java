@@ -25,6 +25,7 @@ public class MainActivity extends Activity {
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
+        settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setTextZoom(Math.round(getResources().getConfiguration().fontScale * 100));
@@ -45,8 +46,19 @@ public class MainActivity extends Activity {
 
     @Override protected void onPause() {
         if (tts != null) tts.stop();
-        if (web != null) web.onPause();
+        if (web != null) {
+            web.evaluateJavascript("window.pauseGameAudio && pauseGameAudio()", null);
+            web.onPause();
+        }
         super.onPause();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (web != null) {
+            web.onResume();
+            web.evaluateJavascript("window.resumeGameAudio && resumeGameAudio()", null);
+        }
     }
 
     @Override protected void onDestroy() {

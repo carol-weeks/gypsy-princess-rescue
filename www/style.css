@@ -30,3 +30,15 @@ button:focus-visible, #story:focus-visible { outline: 4px solid var(--focus); ou
 #choices label { display: block; margin-top: .6rem; font-weight: 600; }
 #choices input { display: block; width: 100%; max-width: 28rem; min-height: 3rem; padding: .5rem .7rem; font: inherit; border: 2px solid var(--plum); border-radius: .45rem; }
 #choices input:focus-visible { outline: 4px solid var(--focus); outline-offset: 3px; }
+/* Large text and high contrast, chosen in Settings. */
+body.large { font-size: 1.55rem; }
+body.large :root, body.large .game { font-size: 1.55rem; }
+body.large button { min-height: 3.8rem; }
+body.contrast { background: #000; color: #fff; }
+body.contrast .game { background: #000; color: #fff; }
+body.contrast h1 { color: #ffff00; }
+body.contrast .scene, body.contrast .sound-controls { border-color: #fff; }
+body.contrast button { background: #000; color: #ffff00; border: 3px solid #fff; }
+body.contrast button:hover { background: #222; }
+body.contrast button:focus-visible, body.contrast #story:focus-visible, body.contrast input:focus-visible { outline-color: #00ffff; }
+body.contrast #choices input { background: #000; color: #fff; border-color: #fff; }

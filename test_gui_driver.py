@@ -8,6 +8,8 @@ assert os.environ["HOME"].startswith("/tmp/"), "refusing to run with the real ho
 import realm_game as rg  # noqa: E402
 from gi.repository import GLib, Gtk  # noqa: E402
 
+rg.Gst = None  # never play music or sounds from a test, even if a sound card is reachable
+
 errors = []
 
 
@@ -28,7 +30,13 @@ def click(g, text):
     raise AssertionError(f"no button {text!r} in {labels(g)}")
 
 
+def skip_chapters(g):
+    while g.stage in ("chapter", "chapter_end"):
+        click(g, "Continue the journey" if g.stage == "chapter_end" else "Continue the story now")
+
+
 def play_story_gate(g):
+    skip_chapters(g)
     click(g, "Approach")
     for q in range(4):
         click(g, "False" if g.correct_answer else "True")
@@ -42,9 +50,14 @@ def run():
         g = rg.RealmGame()
         check("It is the year 1648" in g.story.get_text(), "intro text")
         check(g.window.get_focus() is g.story, "story not focused")
-        # Guest play is not saved.
+        # Guest play is not saved. A new story asks for the level first.
         click(g, "Begin the adventure")
+        check(g.stage == "level" and len(g.choice_buttons) == 3, "level not asked first")
+        click(g, "Brave Princess")
+        check(g.stage == "chapter" and "Chapter 1 of 10: The Queen's Lantern" in g.status.get_text(), "chapter 1")
+        check("Lantern Knight" in g.story.get_text() and "Your tasks in this chapter" in g.story.get_text(), "chapter text")
         play_story_gate(g)
+        check(g.chapter == 2, f"chapters before gate 1: {g.chapter}")
         check(not os.path.exists(rg.PLAYERS_FILE), "guest progress was saved")
         # Create a player with a password; the guest story carries over.
         g.render_intro()
@@ -59,12 +72,32 @@ def run():
         g.form_entries[1].set_text("rose1")
         g.form_entries[2].set_text("rose1")
         click(g, "Create player")
-        check(g.player == "Ann" and g.gate == 1, "player not created with story")
+        check(g.player == "Ann" and g.gate == 1 and g.level == 2, "player not created with story")
         click(g, "Continue my story")
+        # Chapter 3 comes after the first guardian: play one of its games from the chapter.
+        check(g.stage == "chapter" and g.chapter == 2, "chapter 3 not shown after gate 1")
+        click(g, "Play: Dragon's Cave Riddles")
+        check(g.mini.rounds_total == 5, "level 2 rounds")
+        while g.stage == "mini_game":
+            g.choice_buttons[g.mini.current[2]].clicked()
+        check("CaveRiddles" in g.chapter_played and g.best.get("CaveRiddles") == 3, "chapter game not recorded")
+        click(g, "Back to the chapter")
+        check(g.stage == "chapter" and "Played. Best: 3 stars" in g.story.get_text(), "chapter game mark")
+        click(g, "Hear the story so far")
+        check("Queen Sweetpea named you the Lantern Knight" in g.story.get_text(), "story so far")
+        click(g, "Back")
+        click(g, "My treasure chest")
+        check("Queen Sweetpea's silver lantern" in g.story.get_text() and "2 of 10" in g.status.get_text(), "chest")
+        click(g, "Back")
+        check(g.stage == "chapter", "chest back")
         play_story_gate(g)
+        skip_chapters(g)
         click(g, "Approach")
         click(g, "True" if g.correct_answer else "False")
+        click(g, "Ask Lilac for a hint")
+        check("Lilac hums softly and whispers a hint" in g.story.get_text(), "hint")
         check(g.place == "quiz" and g.gate == 2 and g.question == 1, "position")
+        g.open_mini_games()
         g.play_mini_game(5)
         while g.stage == "mini_game":
             click(g, f"Take {g.mini.gems % 4 or 1} gem")
@@ -85,6 +118,7 @@ def run():
         g.form_entries[0].activate()
         check(g.player == "Ann", "right password refused")
         check(g.gate == 2 and g.question == 1 and g.best.get("DragonGems") == 3, "saved progress not loaded")
+        check(g.chapter == 6 and g.level == 2, f"saved chapter and level not loaded: {g.chapter} {g.level}")
         click(g, "Continue my story")
         check(g.stage == "quiz" and "Welcome back" in g.story.get_text(), "did not continue at the question")
         # A second player without a password, for the scoreboard.
@@ -112,27 +146,55 @@ def run():
         check(g.stage == "intro", "scoreboard back")
         # The manual: every page, and the page for the game being played.
         click(g, "Instruction manual")
-        check(len(g.choice_buttons) == 26, f"manual contents has {len(g.choice_buttons)} choices")
+        check(len(g.choice_buttons) == 29, f"manual contents has {len(g.choice_buttons)} choices")
         click(g, "Welcome and the story")
-        for _ in range(25):
+        for _ in range(28):
             check(g.story.get_text().strip(), "empty manual page")
             click(g, "Next page")
-        check("page 1 of 25" in g.status.get_text(), "manual paging")
+        check("page 1 of 28" in g.status.get_text(), "manual paging")
         click(g, "Close the manual")
         g.play_mini_game(10)
         click(g, "Read the manual page for this game")
         check("The Bell Tower Code" in g.status.get_text(), "manual page for game")
         click(g, "Close the manual")
         check(g.stage == "mini_game", "manual did not return to the game")
-        # A full story as a guest: four guardians, the rescue, a whole life and the ending.
+        # Settings: large text and high contrast are remembered on this computer.
+        g.render_intro()
+        click(g, "Settings: level")
+        click(g, "Large text: off")
+        check(g.settings["large"] and "Large text is now on" in g.story.get_text(), "large text")
+        click(g, "High contrast colors: off")
+        click(g, "Music: off")
+        check(g.settings["music"] and g.music_toggle.get_active(), "music switch")
+        click(g, "Music louder")
+        check(g.settings["music_volume"] == 40, "music volume")
+        click(g, "Music: on")
+        check(rg.SETTINGS_FILE.startswith("/tmp/") and '"large": true' in open(rg.SETTINGS_FILE).read(), "settings file")
+        click(g, "Back")
+        # A full story as a guest at the Little Princess level: all ten chapters,
+        # four guardians, the rescue, a whole life and the storybook ending.
         g.sign_out()
         click(g, "Begin the adventure")
+        click(g, "Little Princess")
+        check("baby unicorn named Lilac" in g.story.get_text(), "little princess story text")
+        click(g, "Hear the whole chapter")
+        check("Before the sun is up" in g.story.get_text(), "whole chapter")
+        click(g, "Play: Queen Sweetpea's Card Pairs")
+        check(g.mini.pairs == 3, "little princess card pairs")
+        click(g, "Leave this game")
+        click(g, "Return to the story")
+        check(g.stage == "chapter", "leaving a chapter game returns to the chapter")
         for gate in range(4):
             check(not any("cottage" in l for l in labels(g)), f"cottage offered early at gate {gate}")
             play_story_gate(g)
         click(g, "Reach Marigold's cottage")
+        check(g.stage == "chapter" and "The Vine Gate" in g.status.get_text(), "vine gate chapter")
+        skip_chapters(g)
         check("You reach the cottage. Tweety" in g.story.get_text(), "rescue text")
         click(g, "Begin life after the rescue")
+        check(g.stage == "chapter" and "The Homecoming Ball" in g.status.get_text(), "ball chapter")
+        skip_chapters(g)
+        check(g.chapter == 10 and g.stage == "life", "all ten chapters")
         while not any("Finish" in l for l in labels(g)):
             g.choice_buttons[0].clicked()
             click(g, "Choose the next chapter")
@@ -140,6 +202,12 @@ def run():
         check(g.stage == "ending" and "full life in Bellflower" in g.story.get_text(), "ending")
         click(g, "Read my journal")
         click(g, "Return to the ending")
+        click(g, "Hear the storybook ending")
+        check("the Lantern Knight" in g.story.get_text() and "The end." in g.story.get_text(), "epilogue")
+        click(g, "Return to the ending")
+        click(g, "My treasure chest")
+        check("10. the golden star of courage" in g.story.get_text(), "full chest")
+        click(g, "Back")
         # Number keys must not fire while typing in a text box.
         g.render_intro()
         click(g, "Sign in and save progress")

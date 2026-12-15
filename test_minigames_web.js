@@ -27,4 +27,14 @@ const e = new MINI_GAMES[0](new Rng(3)); play(e, g => g.showing ? 0 : MINI_GAMES
 const lock = new MINI_GAMES[10](new Rng(0)); lock.code = [1, 2, 2]; let t; for (const n of [2, 2, 1]) t = lock.choose(n - 1); if (!t.includes("1 bell and 2 chimes")) fail("lock " + t);
 const p = new MINI_GAMES[19](new Rng(5)); play(p, g => { const h = g.hidden(); return g.first === null ? 0 : h.indexOf(h.find(k => g.cards[k] === g.cards[g.first])); }); if (p.turns !== 4) fail("pairs");
 for (let s = 0; s < 200; s++) { const g = new MINI_GAMES[7](new Rng(s)); play(g, g => g.offer.findIndex(ch => g.word.includes(ch))); if (g.stars() !== 3) fail("letters"); }
+for (const level of [1, 2, 3]) for (let seed = 0; seed < 100; seed++) for (const G of MINI_GAMES) {
+  const r = new Rng(seed * 5 + 3); const g = new G(new Rng(seed), level);
+  if (!g.rules || /[{}]|undefined/.test(g.rules)) fail(`${G.title} rules at level ${level}: ${g.rules}`);
+  if (level === 2 && g.rules !== G.rules) fail(`${G.title} level 2 rules changed: ${g.rules}`);
+  play(g, (g, o) => r.randrange(o.length));
+  if (![0, 1, 2, 3].includes(g.stars())) fail("stars at level " + level);
+}
+if (new MINI_GAMES[6](new Rng(1), 1).size !== 3 || new MINI_GAMES[6](new Rng(1), 3).size !== 5) fail("maze sizes");
+if (new MINI_GAMES[10](new Rng(1), 3).code.length !== 4) fail("lock level 3");
+for (let s = 0; s < 100; s++) for (const level of [1, 3]) { const g = new MINI_GAMES[5](new Rng(s), level); play(g, g => (g.gems % 4 || 1) - 1); if (g.stars() !== 3) fail("gems level " + level); }
 console.log(fails ? `${fails} failures` : "all JS mini game tests passed");

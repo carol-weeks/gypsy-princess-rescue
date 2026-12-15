@@ -40,6 +40,23 @@ def load_manual():
 
 MANUAL = load_manual()
 
+
+def load_storybook():
+    """The new chapters, levels and hints live in www/storybook.js, shared by every version."""
+    with open(os.path.join(HERE, "www", "storybook.js"), encoding="utf-8") as f:
+        text = f.read()
+    start = text.index("const STORYBOOK = ") + len("const STORYBOOK = ")
+    return json.loads(text[start:text.index("\n};", start) + 2])
+
+
+STORYBOOK = load_storybook()
+CHAPTERS = STORYBOOK["chapters"]
+LEVELS = {int(k): v for k, v in STORYBOOK["levels"].items()}
+GAME_INDEX = {cls.__name__: i for i, cls in enumerate(minigames.GAMES)}
+SETTINGS_FILE = os.path.join(SAVE_DIR, "settings.json")
+SETTINGS_DEFAULTS = {"music": False, "music_volume": 30, "sounds": False, "sound_volume": 35,
+                     "large": False, "contrast": False}
+
 CSS = b"""
 window, label, button { font-size: 15pt; }
 button { padding: 6px 12px; }
@@ -47,6 +64,17 @@ button:focus, label:focus, scale:focus, checkbutton:focus {
     outline: 3px solid #e8a400; outline-offset: 2px;
 }
 .status { font-weight: bold; }
+"""
+LARGE_CSS = b"""
+window, label, button, entry { font-size: 21pt; }
+"""
+CONTRAST_CSS = b"""
+window, scrolledwindow, viewport, box { background-color: #000000; }
+label, checkbutton, checkbutton label { color: #ffffff; }
+button { background-image: none; background-color: #000000; color: #ffff00; border: 2px solid #ffffff; }
+button label { color: #ffff00; }
+button:focus, label:focus, scale:focus, checkbutton:focus { outline: 4px solid #00ffff; }
+entry { background-color: #000000; color: #ffffff; border: 2px solid #ffffff; }
 """
 
 
@@ -81,7 +109,11 @@ STORY_INTRO = "It is the year 1648 in the enchanted realm of Bellflower. Queen S
 
 
 class SoundPlayer:
-    """Optional GStreamer playback; sound starts only after user opt-in."""
+    """Optional GStreamer playback; sound starts only after user opt-in.
+
+    Sound effects and the forest ambience share one switch and volume. The music
+    has its own switch and volume, and plays one looping tune at a time.
+    """
 
     FILES = {
         "forest": "forest-ambience.ogg",
@@ -89,6 +121,7 @@ class SoundPlayer:
         "door": "cottage-door.ogg",
         "dragon": "dragon-roar.ogg",
     }
+    CUES = ("correct", "again", "page", "stars", "fanfare", "sparkle", "hint", "hum")
 
     def __init__(self):
         import os
@@ -97,6 +130,58 @@ class SoundPlayer:
         self.ambience = None
         self.effects = []
         self.directory = os.path.join(os.path.dirname(__file__), "assets", "audio")
+        for name in self.CUES:
+            self.FILES = dict(self.FILES, **{name: os.path.join("cues", name + ".ogg")})
+        self.music_enabled = False
+        self.music_volume = 0.3
+        self.music = None
+        self.song = None
+
+    def _player(self, path, volume):
+        player = Gst.ElementFactory.make("playbin", None)
+        if player is None:
+            return None
+        player.set_property("uri", GLib.filename_to_uri(path))
+        player.set_property("volume", volume)
+        return player
+
+    def play_music(self, name):
+        """Loop the tune called name; keep it going if it is already playing."""
+        import os
+        self.song = name
+        if not self.music_enabled or Gst is None or not name:
+            self.stop_music()
+            return
+        if self.music is not None and getattr(self.music, "song", None) == name:
+            return
+        self.stop_music()
+        path = os.path.join(self.directory, "music", name + ".ogg")
+        if not os.path.isfile(path):
+            return
+        player = self._player(path, self.music_volume)
+        if player is None:
+            return
+        player.song = name
+        bus = player.get_bus()
+        bus.add_signal_watch()
+        bus.connect("message::eos", self._music_loop, player)
+        self.music = player
+        player.set_state(Gst.State.PLAYING)
+
+    def _music_loop(self, bus, message, player):
+        if player is self.music and self.music_enabled:
+            player.seek_simple(Gst.Format.TIME, Gst.SeekFlags.FLUSH | Gst.SeekFlags.KEY_UNIT, 0)
+
+    def stop_music(self):
+        player, self.music = self.music, None
+        if player is not None:
+            player.get_bus().remove_signal_watch()
+            player.set_state(Gst.State.NULL)
+
+    def set_music_volume(self, volume):
+        self.music_volume = max(0.0, min(1.0, volume))
+        if self.music is not None:
+            self.music.set_property("volume", self.music_volume)
 
     def play(self, name, loop=False):
         import os
@@ -151,6 +236,7 @@ class SoundPlayer:
 
     def stop_all(self):
         self.enabled = False
+        self.stop_music()
         self.stop_ambience()
         for player in list(self.effects):
             self._stop(player)
@@ -177,11 +263,19 @@ class RealmGame:
         self.form_entries = []
         self.sound_player = SoundPlayer()
         self.choice_buttons = []
+        self.chapter = 0
+        self.chapter_played = []
+        self.level = None
+        self.settings = self.load_settings()
 
         provider = Gtk.CssProvider()
         provider.load_from_data(CSS)
         Gtk.StyleContext.add_provider_for_screen(
             Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        self.large_css = Gtk.CssProvider()
+        self.large_css.load_from_data(LARGE_CSS)
+        self.contrast_css = Gtk.CssProvider()
+        self.contrast_css.load_from_data(CONTRAST_CSS)
         # Focusing the story should not select all of its text.
         Gtk.Settings.get_default().set_property("gtk-label-select-on-focus", False)
 
@@ -235,20 +329,22 @@ class RealmGame:
         self.voice_toggle.set_tooltip_text("Off by default so it does not talk over your screen reader.")
         settings.pack_start(self.voice_toggle, False, False, 0)
         outer.pack_start(settings, False, False, 0)
-        self.sound_toggle = Gtk.CheckButton(label="Play forest ambience and sound effects (off by default)")
+        self.music_toggle = Gtk.CheckButton(label="Play music (F3)")
+        self.music_toggle.set_tooltip_text("Each chapter has its own tune. Off until you turn it on; the game remembers.")
+        self.music_toggle.set_active(self.settings["music"])
+        self.music_toggle.connect("toggled", self.toggle_music)
+        outer.pack_start(self.music_toggle, False, False, 0)
+        self.music_volume = self.volume_slider(outer, "Music volume", self.settings["music_volume"], self.music_volume_changed)
+        self.sound_toggle = Gtk.CheckButton(label="Play sound effects and forest sounds (F4)")
+        self.sound_toggle.set_active(self.settings["sounds"])
         self.sound_toggle.connect("toggled", self.toggle_sounds)
         outer.pack_start(self.sound_toggle, False, False, 0)
-        sound_volume = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        volume_label = Gtk.Label(label="Sound volume")
-        self.volume = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 5)
-        self.volume.set_value(35)
-        self.volume.set_hexpand(True)
-        self.name_of(self.volume, "Sound volume")
-        volume_label.set_mnemonic_widget(self.volume)
-        self.volume.connect("value-changed", lambda scale: self.sound_player.set_volume(scale.get_value() / 100))
-        sound_volume.pack_start(volume_label, False, False, 0)
-        sound_volume.pack_start(self.volume, True, True, 0)
-        outer.pack_start(sound_volume, False, False, 0)
+        self.volume = self.volume_slider(outer, "Sound effects volume", self.settings["sound_volume"], self.sound_volume_changed)
+        self.sound_player.enabled = self.settings["sounds"]
+        self.sound_player.music_enabled = self.settings["music"]
+        self.sound_player.set_volume(self.settings["sound_volume"] / 100)
+        self.sound_player.set_music_volume(self.settings["music_volume"] / 100)
+        self.apply_look()
 
         self.window.show_all()
         self.render_intro()
@@ -327,12 +423,88 @@ class RealmGame:
         self.speak(f"{status} {text}")
         self.autosave()
 
+    # ----- settings, music and sound ------------------------------------
+    def volume_slider(self, outer, name, value, callback):
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        label = Gtk.Label(label=name)
+        scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 5)
+        scale.set_value(value)
+        scale.set_hexpand(True)
+        self.name_of(scale, name)
+        label.set_mnemonic_widget(scale)
+        scale.connect("value-changed", callback)
+        row.pack_start(label, False, False, 0)
+        row.pack_start(scale, True, True, 0)
+        outer.pack_start(row, False, False, 0)
+        return scale
+
+    def load_settings(self):
+        settings = dict(SETTINGS_DEFAULTS)
+        try:
+            with open(SETTINGS_FILE) as f:
+                saved = json.load(f)
+            for key, default in SETTINGS_DEFAULTS.items():
+                if isinstance(saved.get(key), type(default)):
+                    settings[key] = saved[key]
+        except (OSError, ValueError, AttributeError):
+            pass
+        return settings
+
+    def save_settings(self):
+        try:
+            os.makedirs(SAVE_DIR, exist_ok=True)
+            tmp = SETTINGS_FILE + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(self.settings, f, indent=1)
+            os.replace(tmp, SETTINGS_FILE)
+        except OSError:
+            pass
+
+    def music_volume_changed(self, scale):
+        self.settings["music_volume"] = int(scale.get_value())
+        self.sound_player.set_music_volume(scale.get_value() / 100)
+        self.save_settings()
+
+    def sound_volume_changed(self, scale):
+        self.settings["sound_volume"] = int(scale.get_value())
+        self.sound_player.set_volume(scale.get_value() / 100)
+        self.save_settings()
+
+    def toggle_music(self, button):
+        self.settings["music"] = button.get_active()
+        self.sound_player.music_enabled = button.get_active()
+        self.sound_player.play_music(self.sound_player.song)
+        self.save_settings()
+
     def toggle_sounds(self, button):
+        self.settings["sounds"] = button.get_active()
         self.sound_player.enabled = button.get_active()
+        self.save_settings()
         if not self.sound_player.enabled:
-            self.sound_player.stop_all()
+            self.sound_player.stop_ambience()
+            for player in list(self.sound_player.effects):
+                self.sound_player._stop(player)
         elif self.stage == "route" and self.gate >= 1:
             self.sound_player.play("forest", loop=True)
+
+    def apply_look(self):
+        screen = Gdk.Screen.get_default()
+        for provider, on in ((self.large_css, self.settings["large"]), (self.contrast_css, self.settings["contrast"])):
+            Gtk.StyleContext.remove_provider_for_screen(screen, provider)
+            if on:
+                Gtk.StyleContext.add_provider_for_screen(screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+
+    def cue(self, name):
+        self.sound_player.play(name)
+
+    def music(self, name):
+        self.sound_player.play_music(name)
+
+    def level_name(self):
+        return LEVELS[self.level or 2]["name"]
+
+    def fill(self, text):
+        return text.replace("{name}", self.player or STORYBOOK["guest_name"])
 
     def sync_sounds_for_route(self):
         if not self.sound_player.enabled:
@@ -348,6 +520,7 @@ class RealmGame:
     # ----- story ---------------------------------------------------------
     def render_intro(self):
         self.stage = "intro"
+        self.music("castle")
         who = (f"Signed in as {self.player}; your progress saves by itself."
                if self.player else "Playing as a guest; progress is not saved. Choose Sign in and save progress to keep it.")
         choices = []
@@ -356,23 +529,37 @@ class RealmGame:
             choices.append(("Start a new story (replaces the story in progress)", self.new_story))
         else:
             choices.append(("Begin the adventure", self.start))
+        if not (self.settings["music"] or self.settings["sounds"]):
+            choices.append(("Turn on music and sound effects", self.turn_on_audio))
         choices += [("Play the twenty mini games", self.open_mini_games),
                     (f"Player: {self.player}. Save, switch player or sign out" if self.player
                      else "Sign in and save progress", self.account_menu),
                     ("Scoreboard", lambda: self.scoreboard(self.render_intro)),
-                    ("Instruction manual", lambda: self.manual_contents(self.render_intro))]
+                    ("Instruction manual", lambda: self.manual_contents(self.render_intro)),
+                    (f"Settings: level ({self.level_name()}), music, sound and text size",
+                     lambda: self.settings_menu(self.render_intro))]
         self.show(
             "Alternate realm, 1600s. Tab moves; Enter or Space chooses; number keys pick a choice. "
-            "F1 help, F2 back to the story text, Escape stops the computer voice. " + who,
+            "F1 help, F2 back to the story text, F3 music, F4 sound effects, Escape stops the computer voice. " + who,
             STORY_INTRO, choices)
 
     def start(self):
+        if self.level is None:
+            self.choose_level(self.begin_journey, first=True)
+        else:
+            self.begin_journey()
+
+    def begin_journey(self):
         self.stage = "route"
         self.route_scene()
 
     def route_scene(self):
+        if self.gate < len(GATES) and self.chapter_due(self.gate):
+            self.chapter_scene()
+            return
         self.stage = "route"
         self.place = "route"
+        self.music(CHAPTERS[self.chapter - 1]["music"] if self.chapter else "castle")
         self.sync_sounds_for_route()
         scenes = [
             "The castle scribe gives you a lantern, a compass, and a map. Tweety Bird perches on your shoulder and chirps the route: descend through the dungeon, cross the fern forest, then follow the maze to Marigold's cottage.",
@@ -386,32 +573,42 @@ class RealmGame:
             name, kind, _ = GATES[self.gate]
             choices.append((f"Approach {name}", self.begin_gate))
         else:
-            choices.append(("Reach Marigold's cottage", self.rescue_scene))
+            choices.append(("Reach Marigold's cottage", self.reach_cottage))
         choices.append(("Play the mini games", self.open_mini_games))
-        self.show(f"Guardians passed: {self.gate} of {len(GATES)}. Correct answers: {self.steps} of 16.",
+        choices += self.story_tools(self.route_scene)
+        self.show(f"Guardians passed: {self.gate} of {len(GATES)}. Correct answers: {self.steps} of 16. "
+                  f"Chapters finished: {self.chapter} of {len(CHAPTERS)}.",
                   scenes[min(self.gate, 4)], choices)
 
     def begin_gate(self):
         self.question = 0
         self.ask_question()
 
-    def ask_question(self, before=""):
+    def ask_question(self, before="", hint=False):
         name, kind, questions = GATES[self.gate]
         self.stage = "quiz"
+        self.music("guardian")
         statement, answer = questions[self.question]
         if self.question == 0 and not before:
             self.sound_player.play("dragon" if kind == "Dragon" else "footsteps")
         self.correct_answer = answer
         self.place = "quiz"
+        after = ""
+        if hint:
+            self.cue("hint")
+            after = f"\n\nLilac hums softly and whispers a hint: {STORYBOOK['hints'][self.gate][self.question]}"
         self.show(f"Guardian {self.gate + 1} of 4: {name}, the {kind.lower()}. Question {self.question + 1} of 4.",
-                  f"{before}{name} blocks the path. True or false: {statement}",
+                  f"{before}{name} blocks the path. True or false: {statement}{after}",
                   [("True", lambda: self.answer(True)), ("False", lambda: self.answer(False)),
+                   ("Ask Lilac for a hint", lambda: self.ask_question(before, hint=True)),
                    ("Take a break in the mini game hall", self.open_mini_games)])
 
     def answer(self, answer):
         if answer != self.correct_answer:
+            self.cue("again")
             self.ask_question("That answer is not correct. The guardian waits patiently. Try this question again; you do not lose progress. ")
             return
+        self.cue("correct")
         self.steps += 1
         self.question += 1
         if self.question < 4:
@@ -429,15 +626,17 @@ class RealmGame:
         self.stage = "rescue"
         self.place = "rescue"
         self.rescued = True
+        self.music("castle")
         self.sound_player.stop_ambience()
         self.sound_player.play("door")
         self.show("Cottage reached. Marigold is safe and free to choose what happens next.",
                   "You reach the cottage. Tweety and Bugs help you loosen the vines while Daffy and the unicorns draw the dragons away. Marigold steps outside, carrying her books. She thanks you for listening to her message. Queen Sweetpea and King Teddy Bear welcome her back to the castle. They offer you a place at court and say that Marigold may accept or decline any courtship. Marigold says she would like time to travel and learn more about the realm before making any promises. You agree. The rescue is only the beginning of a long life together in Bellflower.",
-                  [("Begin life after the rescue", self.life_scene)])
+                  [("Begin life after the rescue", self.begin_life)])
 
     def life_scene(self):
         self.stage = "life"
         self.place = "life"
+        self.music("life")
         options = [
             ("Travel the realm with Marigold and Tweety", "You and Marigold explore the realm as friends and companions. She studies its plants, and Tweety guides you through the woods."),
             ("Build a home near the castle", "You build a welcoming home. Bugs Bunny visits with garden vegetables, and Daffy Duck tells a very long story at supper."),
@@ -449,6 +648,7 @@ class RealmGame:
         else:
             choices = [(label, lambda l=label, o=outcome: self.life_choice(l, o)) for label, outcome in options]
         choices.append(("Play the mini games", self.open_mini_games))
+        choices += self.story_tools(self.life_scene)
         self.show(f"Life story. You are {self.years}. Chapters so far: {len(self.journal)}.",
                   f"You are {self.years} years old. Choose how you spend this season of life. Your journal "
                   "records each chapter. Marigold makes her own choices alongside you.", choices)
@@ -463,10 +663,188 @@ class RealmGame:
         self.stage = "ending"
         self.place = "ending"
         self.finished = True
+        self.music("ending")
         self.show(f"The end of your life story. Age {self.years}. Chapters recorded: {len(self.journal)}.",
                   f"You have lived a full life in Bellflower. At {self.years}, you look back on {len(self.journal)} chapters. The realm remembers the day the cottage gates opened, and Marigold's books and gardens flourish for generations. Thank you for playing The Gypsy Princess Rescue. Press Start a new story to play again, or Read my journal to hear your life chapters.",
-                  [("Read my journal", self.read_journal), ("Start a new story", self.reset),
-                   ("Play the mini games", self.open_mini_games)])
+                  [("Hear the storybook ending", self.epilogue),
+                   ("Read my journal", self.read_journal), ("Start a new story", self.reset),
+                   ("Play the mini games", self.open_mini_games)] + self.story_tools(self.ending))
+
+    # ----- the storybook chapters ---------------------------------------
+    def chapter_due(self, point):
+        return self.chapter < len(CHAPTERS) and CHAPTERS[self.chapter]["before"] <= point
+
+    def chapter_scene(self, full=False, before=""):
+        self.stage = "chapter"
+        self.place = "chapter"
+        ch = CHAPTERS[self.chapter]
+        if not before and not full:
+            self.cue("page")
+        self.music(ch["music"])
+        self.sound_player.stop_ambience()
+        short = self.level == 1 and not full
+        text = self.fill(ch["simple"] if short else ch["intro"])
+        lines = []
+        choices = []
+        for task, key in zip(ch["tasks"], ch["games"]):
+            cls = minigames.GAMES[GAME_INDEX[key]]
+            done = key in self.chapter_played
+            mark = f" Played. Best: {self.stars_text(self.best.get(key, 0))}." if done else ""
+            lines.append(f"{task} ({cls.title}.){mark}")
+            choices.append((f"{'Play again' if done else 'Play'}: {cls.title}. {task}",
+                            lambda k=key: self.play_chapter_game(k)))
+        all_done = all(k in self.chapter_played for k in ch["games"])
+        choices.append(("Finish this chapter and continue the story" if all_done else
+                        "Continue the story now (you can play these games later in the mini game hall)",
+                        self.finish_chapter))
+        if short:
+            choices.append(("Hear the whole chapter, with more story", lambda: self.chapter_scene(full=True)))
+        choices.append(("Play the mini games", self.open_mini_games))
+        choices += self.story_tools(lambda: self.chapter_scene(full=full))
+        self.show(f"Chapter {self.chapter + 1} of {len(CHAPTERS)}: {ch['title']}. Level: {self.level_name()}.",
+                  f"{before}{text}\n\nYour tasks in this chapter:\n" + "\n".join(
+                      f"{i}. {line}" for i, line in enumerate(lines, start=1)), choices)
+
+    def play_chapter_game(self, key):
+        self.mini_return_stage = "chapter"
+        self.play_mini_game(GAME_INDEX[key])
+
+    def finish_chapter(self):
+        ch = CHAPTERS[self.chapter]
+        self.chapter += 1
+        self.chapter_played = []
+        self.stage = "chapter_end"
+        self.place = "chapter_end"
+        self.cue("fanfare")
+        GLib.timeout_add(1400, lambda: self.cue("sparkle") and False)
+        self.show(f"Chapter {self.chapter} of {len(CHAPTERS)} finished: {ch['title']}.",
+                  f"{self.fill(ch['outro'])}\n\nA keepsake goes into your treasure chest: {ch['keepsake']}. "
+                  f"Keepsakes found: {self.chapter} of {len(CHAPTERS)}.",
+                  [("Continue the journey", self.continue_after_chapter)]
+                  + self.story_tools(self.continue_after_chapter)[:2])
+
+    def continue_after_chapter(self):
+        if self.rescued:
+            self.life_scene()
+        elif self.gate >= len(GATES):
+            self.reach_cottage()
+        else:
+            self.route_scene()
+
+    def reach_cottage(self):
+        if self.chapter_due(len(GATES)):
+            self.chapter_scene()
+        else:
+            self.rescue_scene()
+
+    def begin_life(self):
+        if self.chapter_due(len(GATES) + 1):
+            self.chapter_scene()
+        else:
+            self.life_scene()
+
+    def story_tools(self, back):
+        return [("Hear the story so far", lambda: self.story_so_far(back)),
+                ("My treasure chest", lambda: self.treasure_chest(back)),
+                ("Settings: level, music, sound and text size", lambda: self.settings_menu(back))]
+
+    def story_so_far(self, back):
+        self.stage = "recap"
+        parts = [f"Here is your story so far, {self.fill('{name}')}."]
+        parts += [self.fill(c["recap"]) for c in CHAPTERS[:self.chapter]]
+        if not self.chapter:
+            parts.append("Your adventure has only just begun. Queen Sweetpea is waiting for you in the castle.")
+        if self.rescued:
+            parts.append("You passed all four guardians and helped Marigold leave the vine-covered cottage.")
+        else:
+            parts.append(f"You have passed {self.gate} of {len(GATES)} guardians on the way to Marigold's cottage.")
+        if self.journal:
+            parts.append(f"Your life journal has {len(self.journal)} chapters, and you are {self.years} years old.")
+        if self.finished:
+            parts.append("You have finished the whole story.")
+        self.show(f"The story so far. Chapters finished: {self.chapter} of {len(CHAPTERS)}.",
+                  "\n".join(parts), [("Back", back)])
+
+    def treasure_chest(self, back):
+        self.stage = "chest"
+        self.cue("sparkle")
+        found = [f"{i}. {c['keepsake']}, from {c['title']}." for i, c in enumerate(CHAPTERS[:self.chapter], start=1)]
+        text = ("Your treasure chest holds:\n" + "\n".join(found)) if found else (
+            "Your treasure chest is empty for now. Finish a chapter of the story to find your first keepsake.")
+        text += (f"\n\nKeepsakes: {self.chapter} of {len(CHAPTERS)}. "
+                 f"Mini game stars: {self.stars_text(sum(self.best.values()))} of 60.")
+        self.show(f"My treasure chest. {self.chapter} of {len(CHAPTERS)} keepsakes.", text, [("Back", back)])
+
+    def epilogue(self):
+        self.stage = "ending"
+        self.music("ending")
+        self.show("The storybook ending.", self.fill(STORYBOOK["epilogue"]),
+                  [("Return to the ending", self.ending), ("Start a new story", self.reset)])
+
+    # ----- levels and settings -------------------------------------------
+    def choose_level(self, then, first=False):
+        self.stage = "level"
+        choices = [(f"{LEVELS[n]['name']}, {LEVELS[n]['ages']}. {LEVELS[n]['about']}"
+                    + (" (your level now)" if self.level == n else ""),
+                    lambda n=n: self.set_level(n, then)) for n in (1, 2, 3)]
+        if not first:
+            choices.append(("Back without changing", then))
+        self.show("Choose your level.",
+                  ("Before the adventure begins, choose your level. " if first else "Choose your level. ")
+                  + "It changes how the chapters are told and how hard the mini games are. The guardians' "
+                  "questions are the same at every level. You can change the level at any time in Settings, "
+                  "and your story and stars are kept.", choices)
+
+    def set_level(self, n, then):
+        self.level = n
+        self.autosave()
+        then()
+        self.status.set_text(f"Level set to {LEVELS[n]['name']}. " + self.status.get_text())
+
+    def settings_menu(self, back, note=""):
+        self.stage = "settings"
+        on = lambda v: "on" if v else "off"
+        st = self.settings
+        def flip(key, widget=None):
+            if widget is not None:
+                widget.set_active(not widget.get_active())
+            else:
+                st[key] = not st[key]
+                self.save_settings()
+                self.apply_look()
+            self.settings_menu(back, f"{key_names[key]} is now {on(st[key])}. ")
+        def volume(key, slider, step):
+            slider.set_value(max(0, min(100, st[key] + step)))
+            self.settings_menu(back, f"{key_names[key]} is now {st[key]} percent. ")
+        key_names = {"music": "Music", "sounds": "Sound effects", "large": "Large text",
+                     "contrast": "High contrast", "music_volume": "Music volume", "sound_volume": "Sound effects volume"}
+        choices = [
+            (f"Level: {self.level_name()}, {LEVELS[self.level or 2]['ages']}. Change the level",
+             lambda: self.choose_level(lambda: self.settings_menu(back))),
+            (f"Music: {on(st['music'])}. Turn it {on(not st['music'])}", lambda: flip("music", self.music_toggle)),
+            (f"Music louder (now {st['music_volume']} percent)", lambda: volume("music_volume", self.music_volume, 10)),
+            (f"Music softer (now {st['music_volume']} percent)", lambda: volume("music_volume", self.music_volume, -10)),
+            (f"Sound effects: {on(st['sounds'])}. Turn them {on(not st['sounds'])}",
+             lambda: flip("sounds", self.sound_toggle)),
+            (f"Sound effects louder (now {st['sound_volume']} percent)",
+             lambda: volume("sound_volume", self.volume, 10)),
+            (f"Sound effects softer (now {st['sound_volume']} percent)",
+             lambda: volume("sound_volume", self.volume, -10)),
+            (f"Large text: {on(st['large'])}. Turn it {on(not st['large'])}", lambda: flip("large")),
+            (f"High contrast colors: {on(st['contrast'])}. Turn them {on(not st['contrast'])}", lambda: flip("contrast")),
+            ("Back", back),
+        ]
+        self.show("Settings.", f"{note}Choose a setting to change it. Music, sound, text size and colors are "
+                  "remembered on this computer. The level is saved with your player. The music and sound "
+                  "check boxes and volume sliders are also at the bottom of the window. F3 turns the music on "
+                  "or off, and F4 turns sound effects on or off, at any time.", choices)
+
+    def turn_on_audio(self):
+        self.music_toggle.set_active(True)
+        self.sound_toggle.set_active(True)
+        self.render_intro()
+        self.status.set_text("Music and sound effects are on. Change them in Settings, or press F3 and F4. "
+                             + self.status.get_text())
 
     def read_journal(self):
         self.show("Your journal.", " ".join(self.journal) if self.journal else "No chapters were recorded.",
@@ -478,12 +856,13 @@ class RealmGame:
 
     # ----- saving --------------------------------------------------------
     def has_story(self):
-        return self.place != "start" or self.steps > 0
+        return self.place != "start" or self.steps > 0 or self.chapter > 0
 
     def progress(self):
         return {"place": self.place, "gate": self.gate, "question": self.question, "steps": self.steps,
                 "years": self.years, "journal": list(self.journal), "rescued": self.rescued,
-                "finished": self.finished}
+                "finished": self.finished, "chapter": self.chapter, "chapter_played": list(self.chapter_played),
+                "level": self.level}
 
     def autosave(self):
         if self.player:
@@ -492,6 +871,7 @@ class RealmGame:
     def clear_story(self):
         self.place, self.gate, self.question, self.steps = "start", 0, 0, 0
         self.years, self.journal, self.rescued, self.finished = 18, [], False, False
+        self.chapter, self.chapter_played = 0, []
 
     def restore(self, saved):
         self.clear_story()
@@ -505,11 +885,24 @@ class RealmGame:
         self.journal = [str(j) for j in saved.get("journal", [])]
         self.rescued = bool(saved.get("rescued"))
         self.finished = bool(saved.get("finished"))
+        if saved.get("level") in (1, 2, 3):
+            self.level = saved["level"]
+        if isinstance(saved.get("chapter"), int):
+            self.chapter = max(0, min(len(CHAPTERS), saved["chapter"]))
+        else:
+            # A story saved before the storybook: skip the chapters it has already gone past.
+            point = 5 if self.rescued else self.gate
+            self.chapter = sum(1 for c in CHAPTERS if c["before"] < point)
+        self.chapter_played = [str(k) for k in saved.get("chapter_played", []) if k in GAME_INDEX]
 
     def continue_story(self):
         place = self.place
         if place == "quiz" and self.gate < len(GATES):
             self.ask_question("Welcome back. ")
+        elif place == "chapter" and self.chapter < len(CHAPTERS):
+            self.chapter_scene()
+        elif place == "chapter_end":
+            self.continue_after_chapter()
         elif place == "rescue":
             self.rescue_scene()
         elif place == "life":
@@ -637,6 +1030,7 @@ class RealmGame:
             self.profiles.save(self.player, self.progress(), self.best)
         self.player = None
         self.best = {}
+        self.level = None
         self.clear_story()
         (then or self.render_intro)()
 
@@ -712,7 +1106,7 @@ class RealmGame:
         choices = [(title, lambda i=i: self.manual_page(i)) for i, (title, _t) in enumerate(pages)]
         choices.append(("Close the manual", back))
         self.show("Instruction manual: contents.",
-                  f"The manual has {len(pages)} pages: five about the game, then one for each of the twenty mini "
+                  f"The manual has {len(pages)} pages: {len(MANUAL['chapters'])} about the game, then one for each of the twenty mini "
                   "games. Choose a page. On every page you can go to the next or previous page, back to these "
                   "contents, or close the manual.", choices)
 
@@ -734,7 +1128,8 @@ class RealmGame:
     # ----- mini games ----------------------------------------------------
     def open_mini_games(self):
         if not self.stage.startswith("mini"):
-            self.mini_return_stage = self.stage if self.stage in ("route", "quiz", "gate_done", "life", "ending") else "intro"
+            self.mini_return_stage = (self.stage if self.stage in ("route", "quiz", "gate_done", "life", "ending", "chapter")
+                                      else "intro")
         self.mini_game_menu()
 
     def stars_text(self, n):
@@ -742,6 +1137,7 @@ class RealmGame:
 
     def mini_game_menu(self):
         self.stage = "mini_menu"
+        self.music("hall")
         self.mini = None
         total = sum(self.best.values())
         choices = []
@@ -752,7 +1148,7 @@ class RealmGame:
         choices.append(("Scoreboard", lambda: self.scoreboard(self.mini_game_menu)))
         choices.append(("Instruction manual", lambda: self.manual_contents(self.mini_game_menu)))
         choices.append(("Return to the story", self.return_from_mini_games))
-        self.show(f"Mini game hall. Stars collected: {total} of 60.",
+        self.show(f"Mini game hall. Stars collected: {total} of 60. Level: {self.level_name()}.",
                   "Welcome to the mini game hall. There are twenty different games: memory, numbers, "
                   "words, mazes, strategy, luck and logic. Each game can earn up to three stars, and your "
                   "best result is saved when you are signed in. Choose a game. The scoreboard, the instruction manual and the way back to the story are at the end of the list.", choices)
@@ -761,6 +1157,8 @@ class RealmGame:
         destination = self.mini_return_stage
         if destination == "quiz":
             self.ask_question("You return to the gate. ")
+        elif destination == "chapter" and self.chapter < len(CHAPTERS):
+            self.chapter_scene(before="You are back in the story. ")
         elif destination in ("route", "gate_done"):
             self.route_scene()
         elif destination == "life":
@@ -773,7 +1171,7 @@ class RealmGame:
     def play_mini_game(self, index):
         self.stage = "mini_game"
         self.mini_index = index
-        self.mini = minigames.GAMES[index](random.Random())
+        self.mini = minigames.GAMES[index](random.Random(), self.level or 2)
         self.mini_turn(f"{self.mini.title}. {self.mini.rules}")
 
     def mini_turn(self, before):
@@ -783,7 +1181,7 @@ class RealmGame:
         choices.append(("Hear the rules again", lambda: self.mini_turn(game.rules)))
         choices.append(("Read the manual page for this game", self.manual_for_current_game))
         choices.append(("Leave this game", self.mini_game_menu))
-        self.show(f"Mini game {self.mini_index + 1} of 20: {game.title}.",
+        self.show(f"Mini game {self.mini_index + 1} of 20: {game.title}. Level: {self.level_name()}.",
                   f"{before}\n\n{game.prompt()}", choices)
 
     def mini_choose(self, i):
@@ -794,6 +1192,9 @@ class RealmGame:
             return
         stars = game.stars()
         key = type(game).__name__
+        if self.mini_return_stage == "chapter" and key not in self.chapter_played:
+            self.chapter_played.append(key)
+        self.cue("stars" if stars else "again")
         record = ""
         if stars > self.best.get(key, 0):
             self.best[key] = stars
@@ -809,7 +1210,8 @@ class RealmGame:
                    (f"Next game: {minigames.GAMES[nxt].title}", lambda: self.play_mini_game(nxt)),
                    ("Choose another mini game", self.mini_game_menu),
                    ("Scoreboard", lambda: self.scoreboard(self.mini_game_menu)),
-                   ("Return to the story", self.return_from_mini_games)])
+                   ("Back to the chapter" if self.mini_return_stage == "chapter" else "Return to the story",
+                    self.return_from_mini_games)])
 
     # ----- keyboard ------------------------------------------------------
     def on_key(self, _widget, event):
@@ -817,7 +1219,8 @@ class RealmGame:
         if key == Gdk.KEY_F1:
             help_text = ("Keyboard help. Tab and Shift Tab move between the story and the choices. "
                          "Enter or Space chooses. Number keys 1 to 9 and 0 pick choices 1 to 10. "
-                         "F2 moves back to the story text. Escape stops the computer voice. "
+                         "F2 moves back to the story text. F3 turns music on or off. F4 turns sound effects on or off. "
+                         "Escape stops the computer voice. "
                          "Press F2 now to return.")
             self.status.set_text(help_text)
             self.story.set_text(help_text + "\n\n" + self.current_text)
@@ -829,6 +1232,14 @@ class RealmGame:
             self.story.set_text(self.current_text)
             self.story.grab_focus()
             self.story.select_region(0, 0)
+            return True
+        if key == Gdk.KEY_F3:
+            self.music_toggle.set_active(not self.music_toggle.get_active())
+            self.status.set_text("Music " + ("on." if self.settings["music"] else "off."))
+            return True
+        if key == Gdk.KEY_F4:
+            self.sound_toggle.set_active(not self.sound_toggle.get_active())
+            self.status.set_text("Sound effects " + ("on." if self.settings["sounds"] else "off."))
             return True
         if key == Gdk.KEY_Escape:
             if getattr(self, "spoke", False):
