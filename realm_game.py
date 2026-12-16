@@ -50,6 +50,28 @@ def load_storybook():
 
 
 STORYBOOK = load_storybook()
+
+
+def load_fairy_tale():
+    """The fairy tale (Grandmother Rosa's pages, three levels) lives in www/fairytale.js, shared by every version."""
+    with open(os.path.join(HERE, "www", "fairytale.js"), encoding="utf-8") as f:
+        text = f.read()
+    start = text.index("const FAIRY_TALE = ") + len("const FAIRY_TALE = ")
+    return json.loads(text[start:text.index("\n};", start) + 2])
+
+
+FAIRY_TALE = load_fairy_tale()
+
+
+def screen_reader_running():
+    """True when Linda or Orca is running, so the game's own voice stays quiet (it only reads the process list)."""
+    for args in (["pgrep", "-f", "--", "-linda-"], ["pgrep", "-x", "orca"]):
+        try:
+            if subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3).returncode == 0:
+                return True
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return False
 CHAPTERS = STORYBOOK["chapters"]
 LEVELS = {int(k): v for k, v in STORYBOOK["levels"].items()}
 GAME_INDEX = {cls.__name__: i for i, cls in enumerate(minigames.GAMES)}
@@ -266,6 +288,9 @@ class RealmGame:
         self.chapter = 0
         self.chapter_played = []
         self.level = None
+        self.tale_opening_done = False
+        self.tales_heard = []
+        self.tale_page = 0
         self.settings = self.load_settings()
 
         provider = Gtk.CssProvider()
@@ -325,8 +350,11 @@ class RealmGame:
         self.say_button.set_tooltip_text("Speak the story once with the computer voice.")
         self.say_button.connect("clicked", lambda *_: self.speak(self.story.get_text(), force=True))
         settings.pack_start(self.say_button, False, False, 0)
-        self.voice_toggle = Gtk.CheckButton(label="Game reads every new scene (for play without a screen reader)")
-        self.voice_toggle.set_tooltip_text("Off by default so it does not talk over your screen reader.")
+        self.voice_toggle = Gtk.CheckButton(label="Game reads every new scene aloud (F5; for play without a screen reader)")
+        self.voice_toggle.set_tooltip_text("On by itself when no screen reader is running, off when Linda or Orca is running. "
+                                           "The game remembers your choice.")
+        self.voice_toggle.set_active(self.settings["voice"])
+        self.voice_toggle.connect("toggled", self.toggle_voice)
         settings.pack_start(self.voice_toggle, False, False, 0)
         outer.pack_start(settings, False, False, 0)
         self.music_toggle = Gtk.CheckButton(label="Play music (F3)")
@@ -348,6 +376,34 @@ class RealmGame:
 
         self.window.show_all()
         self.render_intro()
+        # Give the window and the story the focus once the window is really on screen, so a screen reader
+        # (Linda, Orca) reads the opening at once, and the game's own voice starts if it is on.
+        self.window.connect("map-event", self.on_first_map)
+        self.window.present()
+
+    def on_first_map(self, *_):
+        if getattr(self, "_mapped_once", False):
+            return False
+        self._mapped_once = True
+
+        def focus_story():
+            self.window.present()
+            self.story.grab_focus()
+            self.story.select_region(0, 0)
+            self.speak(f"{self.status.get_text()} {self.story.get_text()}")
+            return False
+        GLib.timeout_add(250, focus_story)
+        return False
+
+    def toggle_voice(self, button):
+        self.settings["voice"] = button.get_active()
+        self.save_settings()
+        if not button.get_active():
+            try:
+                subprocess.run(["spd-say", "-C"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        self.speak("Reading aloud on." if button.get_active() else "", force=button.get_active())
 
     # ----- helpers -------------------------------------------------------
     @staticmethod
@@ -363,6 +419,10 @@ class RealmGame:
     def speak(self, text, force=False):
         """Use the computer voice only when asked, so it never talks over a screen reader."""
         if not (force or self.voice_toggle.get_active()):
+            return False
+        if not force and not getattr(self, "_mapped_once", False):
+            return False      # the opening is read once the window is on screen
+        if not text.strip():
             return False
         try:
             subprocess.run(["spd-say", "-C"], stdout=subprocess.DEVNULL,
@@ -446,8 +506,13 @@ class RealmGame:
             for key, default in SETTINGS_DEFAULTS.items():
                 if isinstance(saved.get(key), type(default)):
                     settings[key] = saved[key]
+            if isinstance(saved.get("voice"), bool):
+                settings["voice"] = saved["voice"]
         except (OSError, ValueError, AttributeError):
             pass
+        if "voice" not in settings:
+            # The game reads aloud by itself unless a screen reader is running (like Thunder Ridge Heroes).
+            settings["voice"] = not screen_reader_running()
         return settings
 
     def save_settings(self):
@@ -540,7 +605,7 @@ class RealmGame:
                      lambda: self.settings_menu(self.render_intro))]
         self.show(
             "Alternate realm, 1600s. Tab moves; Enter or Space chooses; number keys pick a choice. "
-            "F1 help, F2 back to the story text, F3 music, F4 sound effects, Escape stops the computer voice. " + who,
+            "F1 help, F2 back to the story text, F3 music, F4 sound effects, F5 reading aloud, Escape stops the computer voice. " + who,
             STORY_INTRO, choices)
 
     def start(self):
@@ -550,8 +615,77 @@ class RealmGame:
             self.begin_journey()
 
     def begin_journey(self):
+        if not self.tale_opening_done:
+            self.tale_opening(0)
+            return
         self.stage = "route"
         self.route_scene()
+
+    # ----- the fairy tale: Grandmother Rosa's pages -----------------------------
+    def tale_level(self):
+        return str(self.level or 2)
+
+    def tale_opening(self, page):
+        self.stage = "tale"
+        self.place = "tale_opening"
+        self.tale_page = page
+        pages = FAIRY_TALE["opening"][self.tale_level()]
+        if page == 0:
+            self.cue("page")
+        self.music("castle")
+        last = page >= len(pages) - 1
+        choices = [("Begin the adventure" if last else "Next page of the fairy tale",
+                    self.end_tale_opening if last else (lambda: self.tale_opening(page + 1)))]
+        if page > 0:
+            choices.append(("Previous page", lambda: self.tale_opening(page - 1)))
+        choices.append(("Skip the fairy tale and begin the adventure", self.end_tale_opening))
+        self.show(f"{FAIRY_TALE['title']}, told by {FAIRY_TALE['teller']}. Page {page + 1} of {len(pages)}. "
+                  f"Level: {self.level_name()}.", self.fill(pages[page]), choices)
+
+    def end_tale_opening(self):
+        self.tale_opening_done = True
+        self.place = "start"
+        self.begin_journey()
+
+    def tale_chapter_due(self):
+        ch = CHAPTERS[self.chapter]
+        return ch["id"] in FAIRY_TALE["chapters"] and ch["id"] not in self.tales_heard
+
+    def tale_chapter(self):
+        ch = CHAPTERS[self.chapter]
+        self.stage = "tale"
+        self.place = "chapter"
+        self.cue("page")
+        self.music(ch["music"])
+        text = self.fill(FAIRY_TALE["chapters"][ch["id"]][self.tale_level()])
+
+        def go_on():
+            self.tales_heard.append(ch["id"])
+            self.chapter_scene(before="")
+        self.show(f"{FAIRY_TALE['title']}, before chapter {self.chapter + 1}: {ch['title']}.", text,
+                  [(f"Go on to chapter {self.chapter + 1}: {ch['title']}", go_on),
+                   ("Hear the whole fairy tale so far", lambda: self.tale_so_far(self.tale_chapter))])
+
+    def tale_so_far(self, back):
+        lvl = self.tale_level()
+        parts = [self.fill(p) for p in FAIRY_TALE["opening"][lvl]]
+        parts += [self.fill(FAIRY_TALE["chapters"][c["id"]][lvl]) for c in CHAPTERS
+                  if c["id"] in self.tales_heard or (c is CHAPTERS[min(self.chapter, len(CHAPTERS) - 1)])]
+        self.show(f"{FAIRY_TALE['title']}: the tale so far.", "\n\n".join(parts), [("Back", back)])
+
+    def tale_ending(self, page):
+        self.stage = "ending"
+        self.music("ending")
+        pages = FAIRY_TALE["ending"][self.tale_level()]
+        last = page >= len(pages) - 1
+        choices = [("Hear the storybook ending" if last else "Next page of the fairy tale",
+                    self.epilogue if last else (lambda: self.tale_ending(page + 1)))]
+        if page > 0:
+            choices.append(("Previous page", lambda: self.tale_ending(page - 1)))
+        choices.append(("Return to the ending", self.ending))
+        if page == 0:
+            self.cue("sparkle")
+        self.show(f"The end of {FAIRY_TALE['title']}. Page {page + 1} of {len(pages)}.", self.fill(pages[page]), choices)
 
     def route_scene(self):
         if self.gate < len(GATES) and self.chapter_due(self.gate):
@@ -666,7 +800,8 @@ class RealmGame:
         self.music("ending")
         self.show(f"The end of your life story. Age {self.years}. Chapters recorded: {len(self.journal)}.",
                   f"You have lived a full life in Bellflower. At {self.years}, you look back on {len(self.journal)} chapters. The realm remembers the day the cottage gates opened, and Marigold's books and gardens flourish for generations. Thank you for playing The Gypsy Princess Rescue. Press Start a new story to play again, or Read my journal to hear your life chapters.",
-                  [("Hear the storybook ending", self.epilogue),
+                  [(f"Hear the end of {FAIRY_TALE['title']}", lambda: self.tale_ending(0)),
+                   ("Hear the storybook ending", self.epilogue),
                    ("Read my journal", self.read_journal), ("Start a new story", self.reset),
                    ("Play the mini games", self.open_mini_games)] + self.story_tools(self.ending))
 
@@ -674,7 +809,12 @@ class RealmGame:
     def chapter_due(self, point):
         return self.chapter < len(CHAPTERS) and CHAPTERS[self.chapter]["before"] <= point
 
-    def chapter_scene(self, full=False, before=""):
+    def chapter_scene(self, full=False, before=None):
+        if before is None:
+            if self.tale_chapter_due():
+                self.tale_chapter()
+                return
+            before = ""
         self.stage = "chapter"
         self.place = "chapter"
         ch = CHAPTERS[self.chapter]
@@ -862,7 +1002,8 @@ class RealmGame:
         return {"place": self.place, "gate": self.gate, "question": self.question, "steps": self.steps,
                 "years": self.years, "journal": list(self.journal), "rescued": self.rescued,
                 "finished": self.finished, "chapter": self.chapter, "chapter_played": list(self.chapter_played),
-                "level": self.level}
+                "level": self.level, "tale_opening_done": self.tale_opening_done, "tales_heard": list(self.tales_heard),
+                "tale_page": self.tale_page}
 
     def autosave(self):
         if self.player:
@@ -872,6 +1013,7 @@ class RealmGame:
         self.place, self.gate, self.question, self.steps = "start", 0, 0, 0
         self.years, self.journal, self.rescued, self.finished = 18, [], False, False
         self.chapter, self.chapter_played = 0, []
+        self.tale_opening_done, self.tales_heard, self.tale_page = False, [], 0
 
     def restore(self, saved):
         self.clear_story()
@@ -894,9 +1036,19 @@ class RealmGame:
             point = 5 if self.rescued else self.gate
             self.chapter = sum(1 for c in CHAPTERS if c["before"] < point)
         self.chapter_played = [str(k) for k in saved.get("chapter_played", []) if k in GAME_INDEX]
+        # 3.1 fairy tale. A story saved before it: the opening counts as heard once the journey has begun,
+        # and Grandmother Rosa's pages for chapters already finished are not repeated.
+        self.tale_opening_done = bool(saved.get("tale_opening_done", self.place != "start" or self.gate > 0))
+        heard = saved.get("tales_heard")
+        self.tales_heard = ([str(h) for h in heard if h in FAIRY_TALE["chapters"]] if isinstance(heard, list)
+                            else [c["id"] for c in CHAPTERS[:self.chapter]])
+        self.tale_page = max(0, int(saved.get("tale_page", 0)))
 
     def continue_story(self):
         place = self.place
+        if place == "tale_opening":
+            self.tale_opening(min(self.tale_page, len(FAIRY_TALE["opening"]["1"]) - 1))
+            return
         if place == "quiz" and self.gate < len(GATES):
             self.ask_question("Welcome back. ")
         elif place == "chapter" and self.chapter < len(CHAPTERS):
@@ -1220,13 +1372,18 @@ class RealmGame:
             help_text = ("Keyboard help. Tab and Shift Tab move between the story and the choices. "
                          "Enter or Space chooses. Number keys 1 to 9 and 0 pick choices 1 to 10. "
                          "F2 moves back to the story text. F3 turns music on or off. F4 turns sound effects on or off. "
-                         "Escape stops the computer voice. "
+                         "F5 turns the game's own reading voice on or off. Escape stops the computer voice. "
                          "Press F2 now to return.")
             self.status.set_text(help_text)
             self.story.set_text(help_text + "\n\n" + self.current_text)
             self.story.grab_focus()
             self.story.select_region(0, 0)
             self.speak(help_text)
+            return True
+        if key == Gdk.KEY_F5:
+            self.voice_toggle.set_active(not self.voice_toggle.get_active())
+            on = self.voice_toggle.get_active()
+            self.status.set_text("Reading aloud on." if on else "Reading aloud off. Your screen reader still reads everything.")
             return True
         if key == Gdk.KEY_F2:
             self.story.set_text(self.current_text)

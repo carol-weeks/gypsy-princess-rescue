@@ -4,7 +4,7 @@ let
 in
 pkgs.stdenvNoCC.mkDerivation {
   pname = "gypsy-princess-rescue";
-  version = "3.0.0";
+  version = "3.1.0";
   src = builtins.path {
     path = ./.;
     name = "gypsy-princess-rescue-src";
@@ -21,7 +21,7 @@ pkgs.stdenvNoCC.mkDerivation {
     mkdir -p $out/share/gypsy-princess-rescue $out/bin
     cp realm_game.py minigames.py profiles.py $out/share/gypsy-princess-rescue/
     mkdir -p $out/share/gypsy-princess-rescue/www
-    cp www/manual.js www/storybook.js $out/share/gypsy-princess-rescue/www/
+    cp www/manual.js www/storybook.js www/fairytale.js $out/share/gypsy-princess-rescue/www/
     cp -r assets $out/share/gypsy-princess-rescue/
     runHook postInstall
   '';

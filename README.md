@@ -21,6 +21,10 @@ You are the Lantern Knight, a girl from the castle stables, and Lilac, a young u
 
 Each chapter tells its part of the story, gives you two tasks (each one is one of the twenty mini games), and ends with a keepsake for your treasure chest. On every story screen you can choose **Hear the story so far** or **My treasure chest**. At the guardian gates you can **Ask Lilac for a hint**. After your whole life story there is a storybook ending. The chapter texts live in `www/storybook.js`, shared by every version.
 
+## The fairy tale
+
+Version 3.1.0 adds **The Tale of the Gypsy Princess**, told by Grandmother Rosa of the caravans. Five pages open the story before the first chapter: the caravan folk, Queen Zara, and baby Marigold lost in a storm. One page starts each of the ten chapters, and four pages close the story after your life in Bellflower. Every page has three versions, one for each level. You can skip the opening, go back a page, and hear the whole tale so far at any chapter. The tale is new text in `www/fairytale.js`, shared by every version; the original story text is unchanged.
+
 ## Levels
 
 Choose a level when you begin; change it any time in Settings. Your level is saved with your player.
@@ -98,7 +102,7 @@ The APK is `mobile/android/build/GypsyPrincessRescue-debug.apk`. It is signed wi
 
 ## Accessibility
 
-Use Tab and Shift+Tab to move between the story and the choices, then Enter or Space to choose. Number keys 1 to 9 and 0 pick choices 1 to 10. After every choice, keyboard focus moves to the new story text so a screen reader reads it at once. F1 gives keyboard help, F2 returns to the story, F3 turns music on or off, F4 turns sound effects on or off, and Escape stops the computer voice. The game works with Orca, Linda and other GTK screen readers. It does not talk over your screen reader: the Read story aloud button speaks once, and a check box lets the game read every scene for players without a screen reader. Text is large, and the focused control has a thick outline. Music, recorded forest ambience and sound effects are optional, off until you turn them on, and have their own volume controls. Large text and high contrast colors are in Settings. Sound is not required to play. Text is selectable, controls have visible labels, and incorrect answers can be retried without losing progress.
+Use Tab and Shift+Tab to move between the story and the choices, then Enter or Space to choose. Number keys 1 to 9 and 0 pick choices 1 to 10. After every choice, keyboard focus moves to the new story text so a screen reader reads it at once. F1 gives keyboard help, F2 returns to the story, F3 turns music on or off, F4 turns sound effects on or off, F5 turns the game's own reading voice on or off, and Escape stops the computer voice. The game works with Orca, Linda and other GTK screen readers. It does not talk over your screen reader: the Read story aloud button speaks once, and a check box (or F5) lets the game read every scene for players without a screen reader. On Linux the game turns this on by itself when no screen reader is running, and keeps it off when Linda or Orca is running. Text is large, and the focused control has a thick outline. Music, recorded forest ambience and sound effects are optional, off until you turn them on, and have their own volume controls. Large text and high contrast colors are in Settings. Sound is not required to play. Text is selectable, controls have visible labels, and incorrect answers can be retried without losing progress.
 
 Tests: `python3 test_minigames.py` (desktop games), `python3 test_profiles.py` (players and saving), `nix-build && ./test_gui.sh` (plays the GTK3 window on a hidden screen, safe with a screen reader running), `node test_minigames_web.js` (web games) and `node test_web_game.js` (plays the whole web version).
 

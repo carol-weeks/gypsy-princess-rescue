@@ -212,7 +212,7 @@ function stopSpeaking() {
 }
 
 const state = {stage: "intro", place: "start", gate: 0, question: 0, steps: 0, age: 18, journal: [], rescued: false, finished: false,
-  chapter: 0, chapterPlayed: [], level: null, returnStage: "intro", mini: null, miniIndex: 0, player: null, passwordTries: 0};
+  chapter: 0, chapterPlayed: [], level: null, taleOpeningDone: false, talesHeard: [], talePage: 0, returnStage: "intro", mini: null, miniIndex: 0, player: null, passwordTries: 0};
 const levelName = () => LEVELS[state.level || 2].name;
 const fill = text => text.split("{name}").join(state.player || STORYBOOK.guest_name);
 const gameIndex = key => MINI_GAMES.findIndex(G => G.key === key);
@@ -303,13 +303,71 @@ function intro() {
     [state.player ? `Player: ${state.player}. Save, switch player or sign out` : "Sign in and save progress", accountMenu],
     ["Scoreboard", () => scoreboard(intro)], ["Instruction manual", () => manualContents(intro)],
     [`Settings: level (${levelName()}), music, sound and text size`, () => settingsMenu(intro)]);
-  screen(`Alternate realm, 1600s. Tab moves; Enter or Space chooses; number keys pick a choice. F1 help, F2 back to the story, F3 music, F4 sound effects, Escape stops the computer voice. ${who}`,
+  screen(`Alternate realm, 1600s. Tab moves; Enter or Space chooses; number keys pick a choice. F1 help, F2 back to the story, F3 music, F4 sound effects, F5 reading aloud, Escape stops the computer voice. ${who}`,
     STORY.intro, buttons);
 }
 
 function startRoute() {
-  if (state.level === null) chooseLevel(route, true);
-  else route();
+  if (state.level === null) chooseLevel(beginJourney, true);
+  else beginJourney();
+}
+function beginJourney() {
+  if (!state.taleOpeningDone) return taleOpening(0);
+  route();
+}
+
+/* ----- the fairy tale: Grandmother Rosa's pages (www/fairytale.js) ----- */
+const taleLevel = () => String(state.level || 2);
+function taleOpening(page) {
+  state.stage = "tale";
+  state.place = "tale_opening";
+  state.talePage = page;
+  const pages = FAIRY_TALE.opening[taleLevel()];
+  if (page === 0) cue("page");
+  music("castle");
+  const last = page >= pages.length - 1;
+  const buttons = [[last ? "Begin the adventure" : "Next page of the fairy tale", last ? endTaleOpening : () => taleOpening(page + 1)]];
+  if (page > 0) buttons.push(["Previous page", () => taleOpening(page - 1)]);
+  buttons.push(["Skip the fairy tale and begin the adventure", endTaleOpening]);
+  screen(`${FAIRY_TALE.title}, told by ${FAIRY_TALE.teller}. Page ${page + 1} of ${pages.length}. Level: ${levelName()}.`,
+    fill(pages[page]), buttons);
+}
+function endTaleOpening() {
+  state.taleOpeningDone = true;
+  state.place = "start";
+  beginJourney();
+}
+function taleChapterDue() {
+  const ch = CHAPTERS[state.chapter];
+  return Boolean(FAIRY_TALE.chapters[ch.id]) && !state.talesHeard.includes(ch.id);
+}
+function taleChapter() {
+  const ch = CHAPTERS[state.chapter];
+  state.stage = "tale";
+  state.place = "chapter";
+  cue("page");
+  music(ch.music);
+  const goOn = () => { state.talesHeard.push(ch.id); chapterScene(false, ""); };
+  screen(`${FAIRY_TALE.title}, before chapter ${state.chapter + 1}: ${ch.title}.`, fill(FAIRY_TALE.chapters[ch.id][taleLevel()]),
+    [[`Go on to chapter ${state.chapter + 1}: ${ch.title}`, goOn], ["Hear the whole fairy tale so far", () => taleSoFar(taleChapter)]]);
+}
+function taleSoFar(back) {
+  const lvl = taleLevel(), current = CHAPTERS[Math.min(state.chapter, CHAPTERS.length - 1)];
+  const parts = FAIRY_TALE.opening[lvl].map(fill).concat(CHAPTERS
+    .filter(c => FAIRY_TALE.chapters[c.id] && (state.talesHeard.includes(c.id) || c === current))
+    .map(c => fill(FAIRY_TALE.chapters[c.id][lvl])));
+  screen(`${FAIRY_TALE.title}: the tale so far.`, parts.join("\n\n"), [["Back", back]]);
+}
+function taleEnding(page) {
+  state.stage = "ending";
+  music("ending");
+  const pages = FAIRY_TALE.ending[taleLevel()];
+  const last = page >= pages.length - 1;
+  const buttons = [[last ? "Hear the storybook ending" : "Next page of the fairy tale", last ? epilogue : () => taleEnding(page + 1)]];
+  if (page > 0) buttons.push(["Previous page", () => taleEnding(page - 1)]);
+  buttons.push(["Return to the ending", ending]);
+  if (page === 0) cue("sparkle");
+  screen(`The end of ${FAIRY_TALE.title}. Page ${page + 1} of ${pages.length}.`, fill(pages[page]), buttons);
 }
 function route() {
   if (state.gate < STORY.gates.length && chapterDue(state.gate)) return chapterScene();
@@ -385,12 +443,16 @@ function ending() {
   state.finished = true;
   music("ending");
   screen(`The end of your life story. Age ${state.age}. Chapters recorded: ${state.journal.length}.`, endingText(),
-    [["Hear the storybook ending", epilogue], ["Read my journal", readJournal], ["Start a new story", reset],
+    [[`Hear the end of ${FAIRY_TALE.title}`, () => taleEnding(0)], ["Hear the storybook ending", epilogue], ["Read my journal", readJournal], ["Start a new story", reset],
      ["Play the mini games", openGames], ...storyTools(ending)]);
 }
 /* ----- the storybook chapters ----- */
 const chapterDue = point => state.chapter < CHAPTERS.length && CHAPTERS[state.chapter].before <= point;
-function chapterScene(full = false, before = "") {
+function chapterScene(full = false, before = null) {
+  if (before === null) {
+    if (taleChapterDue()) return taleChapter();
+    before = "";
+  }
   state.stage = "chapter";
   state.place = "chapter";
   const ch = CHAPTERS[state.chapter];
@@ -615,7 +677,8 @@ const hasStory = () => state.place !== "start" || state.steps > 0 || state.chapt
 function progress() {
   return {place: state.place, gate: state.gate, question: state.question, steps: state.steps, age: state.age,
     journal: state.journal.slice(), rescued: state.rescued, finished: state.finished,
-    chapter: state.chapter, chapterPlayed: state.chapterPlayed.slice(), level: state.level};
+    chapter: state.chapter, chapterPlayed: state.chapterPlayed.slice(), level: state.level,
+    taleOpeningDone: state.taleOpeningDone, talesHeard: state.talesHeard.slice(), talePage: state.talePage};
 }
 function savePlayer() {
   const p = state.player && playersData.players[state.player];
@@ -628,7 +691,7 @@ function savePlayer() {
 function autosave() { if (state.player) savePlayer(); }
 function clearStory() {
   Object.assign(state, {place: "start", gate: 0, question: 0, steps: 0, age: 18, journal: [], rescued: false, finished: false,
-    chapter: 0, chapterPlayed: []});
+    chapter: 0, chapterPlayed: [], taleOpeningDone: false, talesHeard: [], talePage: 0});
 }
 function restore(saved) {
   clearStory();
@@ -645,9 +708,16 @@ function restore(saved) {
     state.chapter = CHAPTERS.filter(c => c.before < point).length;
   }
   state.chapterPlayed = (saved.chapterPlayed || []).filter(k => gameIndex(k) >= 0);
+  // A story saved before the fairy tale: the opening counts as heard once the journey has begun,
+  // and Grandmother Rosa's pages for chapters already finished are not repeated.
+  state.taleOpeningDone = typeof saved.taleOpeningDone === "boolean" ? saved.taleOpeningDone : (state.place !== "start" || state.gate > 0);
+  state.talesHeard = Array.isArray(saved.talesHeard) ? saved.talesHeard.map(String).filter(h => FAIRY_TALE.chapters[h])
+    : CHAPTERS.slice(0, state.chapter).map(c => c.id);
+  state.talePage = Math.max(0, Number(saved.talePage) || 0);
 }
 function continueStory() {
-  if (state.place === "quiz" && state.gate < STORY.gates.length) askGate("Welcome back. ");
+  if (state.place === "tale_opening") taleOpening(Math.min(state.talePage, FAIRY_TALE.opening[taleLevel()].length - 1));
+  else if (state.place === "quiz" && state.gate < STORY.gates.length) askGate("Welcome back. ");
   else if (state.place === "chapter" && state.chapter < CHAPTERS.length) chapterScene();
   else if (state.place === "chapter_end") continueAfterChapter();
   else if (state.place === "rescue") rescue();
@@ -851,7 +921,7 @@ document.querySelector("#stop-speaking").addEventListener("click", stopSpeaking)
 document.addEventListener("keydown", event => {
   if (event.key === "F1") {
     event.preventDefault();
-    const help = "Keyboard help. Tab and Shift Tab move between the story and the choices. Enter or Space chooses. Number keys 1 to 9 and 0 pick choices 1 to 10. F2 moves back to the story. F3 turns music on or off. F4 turns sound effects on or off. Escape stops the computer voice.";
+    const help = "Keyboard help. Tab and Shift Tab move between the story and the choices. Enter or Space chooses. Number keys 1 to 9 and 0 pick choices 1 to 10. F2 moves back to the story. F3 turns music on or off. F4 turns sound effects on or off. F5 turns the game's own reading voice on or off. Escape stops the computer voice.";
     statusEl.textContent = help;
     story.textContent = `${help}\n\n${currentText}`;
     story.focus();
@@ -860,6 +930,14 @@ document.addEventListener("keydown", event => {
   }
   if (event.key === "F2") { event.preventDefault(); story.textContent = currentText; story.focus(); return; }
   if (event.key === "F3") { event.preventDefault(); setMusic(!settings.music); statusEl.textContent = `Music ${settings.music ? "on" : "off"}.`; return; }
+  if (event.key === "F5") {
+    event.preventDefault();
+    voiceToggle.checked = !voiceToggle.checked;
+    if (!voiceToggle.checked) stopSpeaking();
+    statusEl.textContent = voiceToggle.checked ? "Reading aloud on." : "Reading aloud off. Your screen reader still reads everything.";
+    say("Reading aloud on.");
+    return;
+  }
   if (event.key === "F4") { event.preventDefault(); setSounds(!settings.sounds); statusEl.textContent = `Sound effects ${settings.sounds ? "on" : "off"}.`; return; }
   if (event.key === "Escape") { stopSpeaking(); return; }
   if (event.ctrlKey || event.altKey || event.metaKey) return;
