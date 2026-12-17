@@ -4,7 +4,7 @@ let
 in
 pkgs.stdenvNoCC.mkDerivation {
   pname = "gypsy-princess-rescue";
-  version = "3.3.0";
+  version = "3.3.1";
   src = builtins.path {
     path = ./.;
     name = "gypsy-princess-rescue-src";

@@ -10,19 +10,17 @@ original and free to share under the game's license. The same seed always gives
 the same tune.
 
 Run:  nix-shell -p python3Packages.numpy vorbis-tools --run "python3 tools/make_audio.py"
-It writes assets/audio/music/*.ogg and assets/audio/cues/*.ogg (44.1 kHz, mono).
+It writes assets/audio/music/*.wav and assets/audio/cues/*.wav (24-bit, 48 kHz, stereo; since 3.3.1).
 """
 
 import os
 import random
-import subprocess
 import sys
-import tempfile
 import wave
 
 import numpy as np
 
-SR = 44100
+SR = 48000      # 3.3.1: 48000 Hz (was 44100)
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "assets", "audio")
 
@@ -299,17 +297,19 @@ CUES = ["correct", "again", "page", "stars", "fanfare", "sparkle", "hint", "hum"
 
 
 # ---------------------------------------------------------------- files
-def write_ogg(samples, path, peak, quality):
+def write_wav(samples, path, peak):
+    """3.3.1: 24-bit, 48000 Hz, stereo PCM WAV (the same mono tune on both sides)."""
     samples = samples / max(1e-9, np.max(np.abs(samples))) * peak
-    pcm = (np.clip(samples, -1, 1) * 32767).astype("<i2")
-    with tempfile.TemporaryDirectory() as tmp:
-        wav = os.path.join(tmp, "x.wav")
-        with wave.open(wav, "wb") as w:
-            w.setnchannels(1)
-            w.setsampwidth(2)
-            w.setframerate(SR)
-            w.writeframes(pcm.tobytes())
-        subprocess.run(["oggenc", "-Q", "-q", str(quality), "-o", path, wav], check=True)
+    s32 = (np.clip(samples, -1, 1) * 8388607).astype("<i4")
+    stereo = np.repeat(s32, 2)
+    pcm = stereo.view(np.uint8).reshape(-1, 4)[:, :3].tobytes()      # low three bytes, little-endian
+    tmp = path + ".part"
+    with wave.open(tmp, "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(3)
+        w.setframerate(SR)
+        w.writeframes(pcm)
+    os.replace(tmp, path)
 
 
 def main(only=None):
@@ -318,12 +318,12 @@ def main(only=None):
     for tune in TUNES:
         if only and tune.name not in only:
             continue
-        write_ogg(tune.render(), os.path.join(OUT, "music", tune.name + ".ogg"), 0.7 * tune.quiet, 1)
+        write_wav(tune.render(), os.path.join(OUT, "music", tune.name + ".wav"), 0.7 * tune.quiet)
         print("music", tune.name, flush=True)
     for name in CUES:
         if only and name not in only:
             continue
-        write_ogg(cue(name), os.path.join(OUT, "cues", name + ".ogg"), 0.8, 3)
+        write_wav(cue(name), os.path.join(OUT, "cues", name + ".wav"), 0.8)
         print("cue", name, flush=True)
 
 

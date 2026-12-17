@@ -23,6 +23,8 @@ Each chapter tells its part of the story, gives you two tasks (each one is one o
 
 ## The fairy tale
 
+Version 3.3.1: every sound and every song is now 24-bit, 48,000 Hz, stereo WAV (the music and cues are made at that quality by `tools/make_audio.py`; the four recordings were converted with sox). The story did not change.
+
 Version 3.3.0 gives the game **the look of Thunder Ridge Heroes**: every screen has a big title, a row of pictures and its own background color (purple for the castle, green for the forest, rose for the unicorn meadow, and so on), with large white rounded buttons. A bar at the bottom holds Read story aloud, Stop speaking, Menu, Help and Settings, and the music, sound and read aloud switches are in the Settings screen. Titles, pictures and colors are in `www/look.js`, shared by every version.
 
 Version 3.2.0 adds **Read aloud like Thunder Ridge Heroes**: when it is on, the game reads every story and then every choice with its number. The first time the game starts on Windows or Android, it asks whether you use a screen reader. On Linux it turns on by itself only when no screen reader is running.

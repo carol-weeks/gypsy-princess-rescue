@@ -101,6 +101,7 @@ public class MainActivity extends Activity {
             if (path.endsWith(".css")) return "text/css";
             if (path.endsWith(".webmanifest")) return "application/manifest+json";
             if (path.endsWith(".ogg")) return "audio/ogg";
+            if (path.endsWith(".wav")) return "audio/wav";
             return "application/octet-stream";
         }
     }

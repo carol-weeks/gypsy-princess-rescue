@@ -164,10 +164,10 @@ class SoundPlayer:
     """
 
     FILES = {
-        "forest": "forest-ambience.ogg",
-        "footsteps": "forest-footsteps.ogg",
-        "door": "cottage-door.ogg",
-        "dragon": "dragon-roar.ogg",
+        "forest": "forest-ambience.wav",
+        "footsteps": "forest-footsteps.wav",
+        "door": "cottage-door.wav",
+        "dragon": "dragon-roar.wav",
     }
     CUES = ("correct", "again", "page", "stars", "fanfare", "sparkle", "hint", "hum")
 
@@ -179,7 +179,7 @@ class SoundPlayer:
         self.effects = []
         self.directory = os.path.join(os.path.dirname(__file__), "assets", "audio")
         for name in self.CUES:
-            self.FILES = dict(self.FILES, **{name: os.path.join("cues", name + ".ogg")})
+            self.FILES = dict(self.FILES, **{name: os.path.join("cues", name + ".wav")})
         self.music_enabled = False
         self.music_volume = 0.3
         self.music = None
@@ -203,7 +203,7 @@ class SoundPlayer:
         if self.music is not None and getattr(self.music, "song", None) == name:
             return
         self.stop_music()
-        path = os.path.join(self.directory, "music", name + ".ogg")
+        path = os.path.join(self.directory, "music", name + ".wav")
         if not os.path.isfile(path):
             return
         player = self._player(path, self.music_volume)

@@ -144,7 +144,7 @@ try {
   check(!audioMade.length, "sound played without being turned on");
   click("Settings: level");
   click("Music: off");
-  check(ctx.__settings.music && nodes["#music-enabled"].checked && audioMade.some(a => a.includes("music/ending.ogg")), "music on");
+  check(ctx.__settings.music && nodes["#music-enabled"].checked && audioMade.some(a => a.includes("music/ending.wav")), "music on");
   click("Music softer");
   check(ctx.__settings.musicVolume === 20, "music volume");
   click("Large text: off");

@@ -135,12 +135,12 @@ const volumeControl = document.querySelector("#volume");
 const musicToggle = document.querySelector("#music-enabled");
 const musicVolumeControl = document.querySelector("#music-volume");
 const soundFiles = {
-  forest: "../assets/audio/forest-ambience.ogg",
-  footsteps: "../assets/audio/forest-footsteps.ogg",
-  door: "../assets/audio/cottage-door.ogg",
-  dragon: "../assets/audio/dragon-roar.ogg"
+  forest: "../assets/audio/forest-ambience.wav",
+  footsteps: "../assets/audio/forest-footsteps.wav",
+  door: "../assets/audio/cottage-door.wav",
+  dragon: "../assets/audio/dragon-roar.wav"
 };
-for (const cue of ["correct", "again", "page", "stars", "fanfare", "sparkle", "hint", "hum"]) soundFiles[cue] = `../assets/audio/cues/${cue}.ogg`;
+for (const cue of ["correct", "again", "page", "stars", "fanfare", "sparkle", "hint", "hum"]) soundFiles[cue] = `../assets/audio/cues/${cue}.wav`;
 const CHAPTERS = STORYBOOK.chapters;
 const LEVELS = STORYBOOK.levels;
 const soundPlayer = {
@@ -158,7 +158,7 @@ const soundPlayer = {
       return;
     }
     this.stopMusic();
-    const audio = new Audio(`../assets/audio/music/${name}.ogg`);
+    const audio = new Audio(`../assets/audio/music/${name}.wav`);
     audio.song = name; audio.loop = true; audio.volume = this.musicVolume;
     this.music = audio;
     const started = audio.play();
