@@ -125,6 +125,8 @@ const STORY = {
 const endingText = () => `You have lived a full life in Bellflower. At ${state.age}, you look back on ${state.journal.length} chapters. The realm remembers the day the cottage gates opened, and Marigold's books and gardens flourish for generations. Thank you for playing The Gypsy Princess Rescue. Press Start a new story to play again, or Read my journal to hear your life chapters.`;
 
 const statusEl = document.querySelector("#status");
+const titleEl = document.querySelector("#title");
+const artEl = document.querySelector("#art");
 const story = document.querySelector("#story");
 const choices = document.querySelector("#choices");
 const soundToggle = document.querySelector("#sounds-enabled");
@@ -229,8 +231,32 @@ const starsText = n => !n ? "no stars yet" : `${n} star${n === 1 ? "" : "s"}`;
 
 /* Show one scene. Focus moves to the story so a screen reader reads it at once;
    Tab then reaches the numbered choices. */
+/* The Thunder Ridge Heroes look: a title, pictures and a background color for the screen (www/look.js). */
+function currentLook() {
+  const base = LOOK.stages[state.stage] || LOOK.home;
+  if (LOOK.chapter_stages.includes(state.stage)) {
+    const ch = CHAPTERS[Math.max(0, Math.min(CHAPTERS.length - 1, state.stage === "chapter_end" ? state.chapter - 1 : state.chapter))];
+    const look = LOOK.chapters[ch.id] || {};
+    return {title: `Chapter ${CHAPTERS.indexOf(ch) + 1}: ${ch.title}`, art: look.art || base.art, color: look.color || base.color};
+  }
+  if (state.stage === "mini_game" && state.mini) return Object.assign({}, base, {title: state.mini.constructor.title});
+  if (state.stage === "mini_result" && state.mini) {
+    const stars = state.mini.stars ? state.mini.stars() : 0;
+    return Object.assign({}, base, {title: `${state.mini.constructor.title}: ${starsText(stars)}`, art: "⭐".repeat(stars) || "🌼"});
+  }
+  return base;
+}
+function applyLook() {
+  const look = currentLook();
+  if (titleEl) titleEl.textContent = look.title;
+  if (artEl) artEl.textContent = look.art;
+  document.title = look.title === LOOK.home.title ? look.title : `${look.title} - ${LOOK.home.title}`;
+  if (document.documentElement && document.documentElement.style) document.documentElement.style.setProperty("--bg", look.color);
+}
+
 function screen(message, line, buttons, fields = []) {
   currentText = line;
+  applyLook();
   statusEl.textContent = message;
   story.textContent = line;
   choices.replaceChildren();
@@ -561,7 +587,7 @@ function settingsMenu(back, note = "") {
     settingsMenu(back, `${names[key]} is now ${on(settings[key])}. `);
   };
   const volume = (key, step) => { setVolume(key, settings[key] + step); settingsMenu(back, `${names[key]} is now ${settings[key]} percent. `); };
-  screen("Settings.", `${note}Choose a setting to change it. Read aloud, music, sound, text size and colors are remembered on this device. The level is saved with your player. The music and sound switches and volume sliders are also at the bottom of the page. F3 turns the music on or off, F4 turns sound effects on or off, and F5 turns reading aloud on or off, at any time.`, [
+  screen("Settings.", `${note}Choose a setting to change it. Read aloud, music, sound, text size and colors are remembered on this device. The level is saved with your player. F3 turns the music on or off, F4 turns sound effects on or off, and F5 turns reading aloud on or off, at any time.`, [
     [`Level: ${levelName()}, ${LEVELS[state.level || 2].ages}. Change the level`, () => chooseLevel(() => settingsMenu(back))],
     [`Read aloud (for players without a screen reader): ${on(settings.speak)}. Turn it ${on(!settings.speak)}`, () => flip("speak")],
     [`Music: ${on(settings.music)}. Turn it ${on(!settings.music)}`, () => flip("music")],
@@ -932,16 +958,19 @@ function manualForCurrentGame() {
 /* ----- keyboard ----- */
 document.querySelector("#read-aloud").addEventListener("click", () => say(`${statusEl.textContent}. ${story.textContent}`, true));
 document.querySelector("#stop-speaking").addEventListener("click", stopSpeaking);
+/* The button bar, like Thunder Ridge Heroes: Menu, Help and Settings. */
+function keyboardHelp() {
+  const help = "Keyboard help. Tab and Shift Tab move between the story and the choices. Enter or Space chooses. Number keys 1 to 9 and 0 pick choices 1 to 10. F2 moves back to the story. F3 turns music on or off. F4 turns sound effects on or off. F5 turns reading aloud on or off. Escape stops the computer voice. After the choices come the game buttons: Read story aloud, Stop speaking, Menu, Help and Settings.";
+  statusEl.textContent = help;
+  story.textContent = `${help}\n\n${currentText}`;
+  story.focus();
+  say(help);
+}
+document.querySelector("#menu-button").addEventListener("click", () => { stopSpeaking(); intro(); });
+document.querySelector("#help-button").addEventListener("click", keyboardHelp);
+document.querySelector("#settings-button").addEventListener("click", () => settingsMenu(intro));
 document.addEventListener("keydown", event => {
-  if (event.key === "F1") {
-    event.preventDefault();
-    const help = "Keyboard help. Tab and Shift Tab move between the story and the choices. Enter or Space chooses. Number keys 1 to 9 and 0 pick choices 1 to 10. F2 moves back to the story. F3 turns music on or off. F4 turns sound effects on or off. F5 turns the game's own reading voice on or off. Escape stops the computer voice.";
-    statusEl.textContent = help;
-    story.textContent = `${help}\n\n${currentText}`;
-    story.focus();
-    say(help);
-    return;
-  }
+  if (event.key === "F1") { event.preventDefault(); keyboardHelp(); return; }
   if (event.key === "F2") { event.preventDefault(); story.textContent = currentText; story.focus(); return; }
   if (event.key === "F3") { event.preventDefault(); setMusic(!settings.music); statusEl.textContent = `Music ${settings.music ? "on" : "off"}.`; return; }
   if (event.key === "F5") {

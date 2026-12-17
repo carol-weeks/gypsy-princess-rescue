@@ -52,6 +52,17 @@ def load_storybook():
 STORYBOOK = load_storybook()
 
 
+def load_look():
+    """Titles, pictures and colors for each screen, in the Thunder Ridge Heroes style (www/look.js, shared by every version)."""
+    with open(os.path.join(HERE, "www", "look.js"), encoding="utf-8") as f:
+        text = f.read()
+    start = text.index("const LOOK = ") + len("const LOOK = ")
+    return json.loads(text[start:text.index("\n};", start) + 2])
+
+
+LOOK = load_look()
+
+
 def load_fairy_tale():
     """The fairy tale (Grandmother Rosa's pages, three levels) lives in www/fairytale.js, shared by every version."""
     with open(os.path.join(HERE, "www", "fairytale.js"), encoding="utf-8") as f:
@@ -86,6 +97,21 @@ button:focus, label:focus, scale:focus, checkbutton:focus {
     outline: 3px solid #e8a400; outline-offset: 2px;
 }
 .status { font-weight: bold; }
+"""
+# The Thunder Ridge Heroes look: white text on a color for each screen, big white rounded buttons.
+THEME_CSS = """
+@define-color bg {bg};
+window, scrolledwindow, viewport {{ background-color: @bg; }}
+label {{ color: #ffffff; }}
+.title {{ font-size: 22pt; font-weight: bold; }}
+.art {{ font-size: 36pt; }}
+button {{ background-image: none; background-color: #ffffff; color: #111111; border: 2px solid #ffffff;
+         border-radius: 10px; padding: 10px 12px; box-shadow: none; text-shadow: none; }}
+button label {{ color: #111111; }}
+button:hover {{ background-color: #f3e5f5; }}
+button:focus {{ outline: 4px solid #ffd600; outline-offset: 2px; }}
+.bar button {{ background-color: rgba(255, 255, 255, 0.85); }}
+entry {{ background-color: #ffffff; color: #111111; }}
 """
 LARGE_CSS = b"""
 window, label, button, entry { font-size: 21pt; }
@@ -301,6 +327,10 @@ class RealmGame:
         self.large_css.load_from_data(LARGE_CSS)
         self.contrast_css = Gtk.CssProvider()
         self.contrast_css.load_from_data(CONTRAST_CSS)
+        self.theme_css = Gtk.CssProvider()
+        self.theme_color = None
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), self.theme_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         # Focusing the story should not select all of its text.
         Gtk.Settings.get_default().set_property("gtk-label-select-on-focus", False)
 
@@ -312,10 +342,15 @@ class RealmGame:
 
         outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         self.window.add(outer)
-        title = Gtk.Label()
-        title.set_markup("<span size='xx-large' weight='bold'>The Gypsy Princess Rescue</span>")
-        title.set_xalign(0)
-        outer.pack_start(title, False, False, 0)
+        self.title_label = Gtk.Label(label=LOOK["home"]["title"])
+        self.title_label.set_xalign(0)
+        self.title_label.set_line_wrap(True)
+        self.title_label.get_style_context().add_class("title")
+        outer.pack_start(self.title_label, False, False, 0)
+        self.art_label = Gtk.Label()
+        self.art_label.get_style_context().add_class("art")
+        self.name_of(self.art_label, "Picture")
+        outer.pack_start(self.art_label, False, False, 0)
         self.status = Gtk.Label()
         self.status.set_xalign(0)
         self.status.set_line_wrap(True)
@@ -345,11 +380,27 @@ class RealmGame:
         self.choices_scroll = choices_scroll
         outer.pack_start(choices_scroll, True, True, 0)
 
-        settings = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        self.say_button = Gtk.Button(label="Read story aloud")
+        # The button bar, like Thunder Ridge Heroes: Read aloud, Stop speaking, Menu, Help and Settings.
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        bar.get_style_context().add_class("bar")
+        self.name_of(bar, "Game buttons")
+        self.say_button = Gtk.Button.new_with_mnemonic("_Read story aloud")
         self.say_button.set_tooltip_text("Speak the story once with the computer voice.")
         self.say_button.connect("clicked", lambda *_: self.speak(self.story.get_text(), force=True))
-        settings.pack_start(self.say_button, False, False, 0)
+        self.stop_button = Gtk.Button.new_with_mnemonic("_Stop speaking (Escape)")
+        self.stop_button.connect("clicked", lambda *_: self.stop_speaking())
+        self.menu_button = Gtk.Button.new_with_mnemonic("_Menu")
+        self.menu_button.connect("clicked", lambda *_: (self.stop_speaking(), self.render_intro()))
+        self.help_button = Gtk.Button.new_with_mnemonic("_Help (F1)")
+        self.help_button.connect("clicked", lambda *_: self.keyboard_help())
+        self.settings_button = Gtk.Button.new_with_mnemonic("Se_ttings")
+        self.settings_button.connect("clicked", lambda *_: self.settings_menu(self.render_intro))
+        for b in (self.say_button, self.stop_button, self.menu_button, self.help_button, self.settings_button):
+            bar.pack_start(b, False, False, 0)
+        outer.pack_start(bar, False, False, 0)
+        # The switches live in the Settings screen, like Thunder Ridge Heroes. These hidden ones keep the same settings.
+        settings = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        settings.set_no_show_all(True)
         self.voice_toggle = Gtk.CheckButton(label="Read aloud: the game reads every story and choice (F5; for players without a screen reader)")
         self.voice_toggle.set_tooltip_text("On by itself when no screen reader is running, off when Linda or Orca is running. "
                                            "The game remembers your choice.")
@@ -361,13 +412,13 @@ class RealmGame:
         self.music_toggle.set_tooltip_text("Each chapter has its own tune. Off until you turn it on; the game remembers.")
         self.music_toggle.set_active(self.settings["music"])
         self.music_toggle.connect("toggled", self.toggle_music)
-        outer.pack_start(self.music_toggle, False, False, 0)
-        self.music_volume = self.volume_slider(outer, "Music volume", self.settings["music_volume"], self.music_volume_changed)
+        settings.pack_start(self.music_toggle, False, False, 0)
+        self.music_volume = self.volume_slider(settings, "Music volume", self.settings["music_volume"], self.music_volume_changed)
         self.sound_toggle = Gtk.CheckButton(label="Play sound effects and forest sounds (F4)")
         self.sound_toggle.set_active(self.settings["sounds"])
         self.sound_toggle.connect("toggled", self.toggle_sounds)
-        outer.pack_start(self.sound_toggle, False, False, 0)
-        self.volume = self.volume_slider(outer, "Sound effects volume", self.settings["sound_volume"], self.sound_volume_changed)
+        settings.pack_start(self.sound_toggle, False, False, 0)
+        self.volume = self.volume_slider(settings, "Sound effects volume", self.settings["sound_volume"], self.sound_volume_changed)
         self.sound_player.enabled = self.settings["sounds"]
         self.sound_player.music_enabled = self.settings["music"]
         self.sound_player.set_volume(self.settings["sound_volume"] / 100)
@@ -440,6 +491,7 @@ class RealmGame:
         Tab then moves to the first choice.
         """
         self.current_text = text
+        self.apply_scene_look()
         self.status.set_text(status)
         self.story.set_text(text)
         self.story.select_region(0, 0)
@@ -553,6 +605,54 @@ class RealmGame:
                 self.sound_player._stop(player)
         elif self.stage == "route" and self.gate >= 1:
             self.sound_player.play("forest", loop=True)
+
+    def scene_look(self):
+        """The title, pictures and color for this screen (www/look.js), like Thunder Ridge Heroes."""
+        base = LOOK["stages"].get(self.stage, LOOK["home"])
+        if self.stage in LOOK["chapter_stages"]:
+            index = self.chapter - 1 if self.stage == "chapter_end" else self.chapter
+            index = max(0, min(len(CHAPTERS) - 1, index))
+            ch = CHAPTERS[index]
+            look = LOOK["chapters"].get(ch["id"], {})
+            return {"title": f"Chapter {index + 1}: {ch['title']}", "art": look.get("art", base["art"]),
+                    "color": look.get("color", base["color"])}
+        if self.stage == "mini_game" and self.mini is not None:
+            return dict(base, title=self.mini.title)
+        if self.stage == "mini_result" and self.mini is not None:
+            stars = self.mini.stars()
+            return dict(base, title=f"{self.mini.title}: {stars} star{'' if stars == 1 else 's'}",
+                        art="⭐" * stars or "🌼")
+        return base
+
+    def apply_scene_look(self):
+        look = self.scene_look()
+        self.title_label.set_text(look["title"])
+        self.art_label.set_text(look["art"])
+        title = LOOK["home"]["title"]
+        self.window.set_title(title if look["title"] == title else f"{look['title']} - {title}")
+        if look["color"] != self.theme_color:
+            self.theme_color = look["color"]
+            self.theme_css.load_from_data(THEME_CSS.format(bg=look["color"]).encode())
+
+    def stop_speaking(self):
+        if getattr(self, "spoke", False):
+            try:
+                subprocess.run(["spd-say", "-C"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+            except (OSError, subprocess.SubprocessError):
+                pass
+
+    def keyboard_help(self):
+        help_text = ("Keyboard help. Tab and Shift Tab move between the story and the choices. "
+                     "Enter or Space chooses. Number keys 1 to 9 and 0 pick choices 1 to 10. "
+                     "F2 moves back to the story text. F3 turns music on or off. F4 turns sound effects on or off. "
+                     "F5 turns reading aloud on or off. Escape stops the computer voice. "
+                     "After the choices come the game buttons: Read story aloud, Stop speaking, Menu, Help and Settings. "
+                     "Press F2 now to return.")
+        self.status.set_text(help_text)
+        self.story.set_text(help_text + "\n\n" + self.current_text)
+        self.story.grab_focus()
+        self.story.select_region(0, 0)
+        self.speak(help_text)
 
     def apply_look(self):
         screen = Gdk.Screen.get_default()
@@ -958,11 +1058,13 @@ class RealmGame:
         def volume(key, slider, step):
             slider.set_value(max(0, min(100, st[key] + step)))
             self.settings_menu(back, f"{key_names[key]} is now {st[key]} percent. ")
-        key_names = {"music": "Music", "sounds": "Sound effects", "large": "Large text",
+        key_names = {"voice": "Read aloud", "music": "Music", "sounds": "Sound effects", "large": "Large text",
                      "contrast": "High contrast", "music_volume": "Music volume", "sound_volume": "Sound effects volume"}
         choices = [
             (f"Level: {self.level_name()}, {LEVELS[self.level or 2]['ages']}. Change the level",
              lambda: self.choose_level(lambda: self.settings_menu(back))),
+            (f"Read aloud (for players without a screen reader): {on(st['voice'])}. Turn it {on(not st['voice'])}",
+             lambda: flip("voice", self.voice_toggle)),
             (f"Music: {on(st['music'])}. Turn it {on(not st['music'])}", lambda: flip("music", self.music_toggle)),
             (f"Music louder (now {st['music_volume']} percent)", lambda: volume("music_volume", self.music_volume, 10)),
             (f"Music softer (now {st['music_volume']} percent)", lambda: volume("music_volume", self.music_volume, -10)),
@@ -976,10 +1078,9 @@ class RealmGame:
             (f"High contrast colors: {on(st['contrast'])}. Turn them {on(not st['contrast'])}", lambda: flip("contrast")),
             ("Back", back),
         ]
-        self.show("Settings.", f"{note}Choose a setting to change it. Music, sound, text size and colors are "
-                  "remembered on this computer. The level is saved with your player. The music and sound "
-                  "check boxes and volume sliders are also at the bottom of the window. F3 turns the music on "
-                  "or off, and F4 turns sound effects on or off, at any time.", choices)
+        self.show("Settings.", f"{note}Choose a setting to change it. Read aloud, music, sound, text size and colors are "
+                  "remembered on this computer. The level is saved with your player. F3 turns the music on "
+                  "or off, F4 turns sound effects on or off, and F5 turns reading aloud on or off, at any time.", choices)
 
     def turn_on_audio(self):
         self.music_toggle.set_active(True)
@@ -1371,16 +1472,7 @@ class RealmGame:
     def on_key(self, _widget, event):
         key = event.keyval
         if key == Gdk.KEY_F1:
-            help_text = ("Keyboard help. Tab and Shift Tab move between the story and the choices. "
-                         "Enter or Space chooses. Number keys 1 to 9 and 0 pick choices 1 to 10. "
-                         "F2 moves back to the story text. F3 turns music on or off. F4 turns sound effects on or off. "
-                         "F5 turns the game's own reading voice on or off. Escape stops the computer voice. "
-                         "Press F2 now to return.")
-            self.status.set_text(help_text)
-            self.story.set_text(help_text + "\n\n" + self.current_text)
-            self.story.grab_focus()
-            self.story.select_region(0, 0)
-            self.speak(help_text)
+            self.keyboard_help()
             return True
         if key == Gdk.KEY_F5:
             self.voice_toggle.set_active(not self.voice_toggle.get_active())
@@ -1401,9 +1493,7 @@ class RealmGame:
             self.status.set_text("Sound effects " + ("on." if self.settings["sounds"] else "off."))
             return True
         if key == Gdk.KEY_Escape:
-            if getattr(self, "spoke", False):
-                subprocess.run(["spd-say", "-C"], stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, timeout=2)
+            self.stop_speaking()
             return True
         if event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK):
             return False
