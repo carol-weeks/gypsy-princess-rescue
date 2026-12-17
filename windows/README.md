@@ -9,7 +9,7 @@ It is the same story and the same twenty mini games as the Linux and Android ver
 - Works with NVDA, JAWS and Narrator. After every choice, focus moves to the new story text so your screen reader reads it.
 - Tab and Shift+Tab move between the story and the choices. Enter or Space chooses. Number keys 1 to 9 and 0 pick choices 1 to 10.
 - F1 gives keyboard help, F2 returns to the story, and Escape stops the computer voice.
-- The game does not talk over your screen reader. Read story aloud speaks once. The Voice check box lets the game read every scene for players without a screen reader.
+- The first time it starts, the game asks whether you use a screen reader. Answer No and it reads every story and every choice aloud, like Thunder Ridge Heroes. F5 or the Read aloud check box turns this on or off. It never talks over your screen reader unless you turn it on.
 - Optional recorded ambience and effects are off by default. Turn them on and set the volume in the Sound section.
 
 Choose Sign in and save progress to keep your story and stars; the game then saves by itself, and Continue my story takes you back to the same place. The Scoreboard ranks everyone who plays in that browser, My scores lists your own best stars in every game, and the Instruction manual explains the story and every mini game. Saves stay in the browser on this computer.

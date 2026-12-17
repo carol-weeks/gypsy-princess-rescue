@@ -350,7 +350,7 @@ class RealmGame:
         self.say_button.set_tooltip_text("Speak the story once with the computer voice.")
         self.say_button.connect("clicked", lambda *_: self.speak(self.story.get_text(), force=True))
         settings.pack_start(self.say_button, False, False, 0)
-        self.voice_toggle = Gtk.CheckButton(label="Game reads every new scene aloud (F5; for play without a screen reader)")
+        self.voice_toggle = Gtk.CheckButton(label="Read aloud: the game reads every story and choice (F5; for players without a screen reader)")
         self.voice_toggle.set_tooltip_text("On by itself when no screen reader is running, off when Linda or Orca is running. "
                                            "The game remembers your choice.")
         self.voice_toggle.set_active(self.settings["voice"])
@@ -390,7 +390,7 @@ class RealmGame:
             self.window.present()
             self.story.grab_focus()
             self.story.select_region(0, 0)
-            self.speak(f"{self.status.get_text()} {self.story.get_text()}")
+            self.speak(f"{self.status.get_text()} {self.story.get_text()} {getattr(self, 'spoken_choices', '')}")
             return False
         GLib.timeout_add(250, focus_story)
         return False
@@ -480,7 +480,9 @@ class RealmGame:
             if acc is not None:
                 acc.set_description(f"{status} {text}")
             self.form_entries[0].grab_focus()
-        self.speak(f"{status} {text}")
+        self.spoken_choices = " ".join(f"{n}, {label}." for n, (label, _cb) in enumerate(choices, start=1))
+        # Read aloud, like Thunder Ridge Heroes: the story, then every choice with its number.
+        self.speak(f"{status} {text} {self.spoken_choices}")
         self.autosave()
 
     # ----- settings, music and sound ------------------------------------

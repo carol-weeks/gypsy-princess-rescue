@@ -54,6 +54,8 @@ def run():
         g = rg.RealmGame()
         check("It is the year 1648" in g.story.get_text(), "intro text")
         check(g.window.get_focus() is g.story, "story not focused")
+        check(not g.voice_toggle.get_active(), "read aloud on beside a screen reader")
+        check(g.spoken_choices.startswith("1, ") and "2, " in g.spoken_choices, "choices not prepared for reading aloud")
         # Guest play is not saved. A new story asks for the level first.
         click(g, "Begin the adventure")
         check(g.stage == "level" and len(g.choice_buttons) == 3, "level not asked first")

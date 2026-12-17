@@ -176,14 +176,19 @@ const soundPlayer = {
 
 /* Music, sound, text size and colors are remembered on this device. */
 const SETTINGS_KEY = "gypsy-princess-rescue-settings";
-const SETTINGS_DEFAULTS = {music: false, musicVolume: 30, sounds: false, soundVolume: 35, large: false, contrast: false};
+const SETTINGS_DEFAULTS = {music: false, musicVolume: 30, sounds: false, soundVolume: 35, large: false, contrast: false, speak: false};
 const settings = Object.assign({}, SETTINGS_DEFAULTS);
+/* Like Thunder Ridge Heroes: the first time the game starts, it asks whether you use a screen reader.
+   "No" turns on reading aloud, so the game reads every story and every choice by itself. */
+let firstRun = true;
 try {
   const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
+  firstRun = typeof saved.speak !== "boolean";
   for (const key of Object.keys(SETTINGS_DEFAULTS)) if (typeof saved[key] === typeof SETTINGS_DEFAULTS[key]) settings[key] = saved[key];
 } catch (e) { /* broken settings: use the defaults */ }
 function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { /* storage blocked */ } }
 function applySettings() {
+  if (voiceToggle) voiceToggle.checked = settings.speak;
   soundToggle.checked = settings.sounds; soundPlayer.enabled = settings.sounds;
   musicToggle.checked = settings.music; soundPlayer.musicEnabled = settings.music;
   volumeControl.value = String(settings.soundVolume); soundPlayer.volume = settings.soundVolume / 100;
@@ -197,9 +202,9 @@ function applySettings() {
 const cue = name => soundPlayer.play(name);
 const music = name => soundPlayer.playMusic(name);
 
-/* The computer voice speaks only when asked, so it never talks over a screen reader. */
+/* The computer voice reads aloud only when Read aloud is on (F5), so it never talks over a screen reader. */
 function say(text, force = false) {
-  if (!force && !(voiceToggle && voiceToggle.checked)) return;
+  if (!force && !settings.speak) return;
   if (window.AppNative && AppNative.speak) AppNative.speak(text, 1, true);
   else if ("speechSynthesis" in window) {
     speechSynthesis.cancel();
@@ -254,7 +259,8 @@ function screen(message, line, buttons, fields = []) {
   if (formInputs.length) formInputs[0].focus();
   else story.focus();
   if (typeof window.scrollTo === "function") window.scrollTo(0, 0);
-  say(`${message} ${line}`);
+  // Read aloud, like Thunder Ridge Heroes: the story, then every choice with its number.
+  say(`${message} ${line} ` + buttons.map(([label], i) => `${i + 1}, ${label}.`).join(" "));
   autosave();
 }
 
@@ -278,6 +284,12 @@ function setVolume(key, value) {
 }
 soundToggle.addEventListener("change", () => setSounds(soundToggle.checked));
 musicToggle.addEventListener("change", () => setMusic(musicToggle.checked));
+if (voiceToggle) voiceToggle.addEventListener("change", () => setSpeak(voiceToggle.checked));
+function setSpeak(on) {
+  settings.speak = on;
+  saveSettings(); applySettings();
+  if (!on) stopSpeaking();
+}
 volumeControl.addEventListener("input", () => setVolume("soundVolume", Number(volumeControl.value)));
 musicVolumeControl.addEventListener("input", () => setVolume("musicVolume", Number(musicVolumeControl.value)));
 applySettings();
@@ -540,16 +552,18 @@ function setLevel(n, then) {
 function settingsMenu(back, note = "") {
   state.stage = "settings";
   const on = v => (v ? "on" : "off");
-  const names = {music: "Music", sounds: "Sound effects", large: "Large text", contrast: "High contrast", musicVolume: "Music volume", soundVolume: "Sound effects volume"};
+  const names = {speak: "Read aloud", music: "Music", sounds: "Sound effects", large: "Large text", contrast: "High contrast", musicVolume: "Music volume", soundVolume: "Sound effects volume"};
   const flip = key => {
     if (key === "music") setMusic(!settings.music);
     else if (key === "sounds") setSounds(!settings.sounds);
+    else if (key === "speak") setSpeak(!settings.speak);
     else { settings[key] = !settings[key]; saveSettings(); applySettings(); }
     settingsMenu(back, `${names[key]} is now ${on(settings[key])}. `);
   };
   const volume = (key, step) => { setVolume(key, settings[key] + step); settingsMenu(back, `${names[key]} is now ${settings[key]} percent. `); };
-  screen("Settings.", `${note}Choose a setting to change it. Music, sound, text size and colors are remembered on this device. The level is saved with your player. The music and sound switches and volume sliders are also at the bottom of the page. F3 turns the music on or off, and F4 turns sound effects on or off, at any time.`, [
+  screen("Settings.", `${note}Choose a setting to change it. Read aloud, music, sound, text size and colors are remembered on this device. The level is saved with your player. The music and sound switches and volume sliders are also at the bottom of the page. F3 turns the music on or off, F4 turns sound effects on or off, and F5 turns reading aloud on or off, at any time.`, [
     [`Level: ${levelName()}, ${LEVELS[state.level || 2].ages}. Change the level`, () => chooseLevel(() => settingsMenu(back))],
+    [`Read aloud (for players without a screen reader): ${on(settings.speak)}. Turn it ${on(!settings.speak)}`, () => flip("speak")],
     [`Music: ${on(settings.music)}. Turn it ${on(!settings.music)}`, () => flip("music")],
     [`Music louder (now ${settings.musicVolume} percent)`, () => volume("musicVolume", 10)],
     [`Music softer (now ${settings.musicVolume} percent)`, () => volume("musicVolume", -10)],
@@ -932,9 +946,8 @@ document.addEventListener("keydown", event => {
   if (event.key === "F3") { event.preventDefault(); setMusic(!settings.music); statusEl.textContent = `Music ${settings.music ? "on" : "off"}.`; return; }
   if (event.key === "F5") {
     event.preventDefault();
-    voiceToggle.checked = !voiceToggle.checked;
-    if (!voiceToggle.checked) stopSpeaking();
-    statusEl.textContent = voiceToggle.checked ? "Reading aloud on." : "Reading aloud off. Your screen reader still reads everything.";
+    setSpeak(!settings.speak);
+    statusEl.textContent = settings.speak ? "Reading aloud on." : "Reading aloud off. Your screen reader still reads everything.";
     say("Reading aloud on.");
     return;
   }
@@ -949,4 +962,11 @@ document.addEventListener("keydown", event => {
     if (button) { event.preventDefault(); button.click(); }
   }
 });
-intro();
+function firstRunQuestion() {
+  state.stage = "first_run";
+  screen("Welcome to The Gypsy Princess Rescue!", "Welcome to The Gypsy Princess Rescue! Do you use a screen reader, like TalkBack, Narrator or NVDA?", [
+    ["Yes, I use a screen reader. The game will not read aloud by itself.", () => { setSpeak(false); intro(); }],
+    ["No. Please read everything aloud.", () => { setSpeak(true); intro(); }]]);
+}
+if (firstRun) firstRunQuestion();
+else intro();
