@@ -21,12 +21,12 @@ const body = {classList: {toggle: (c, on) => (on ? bodyClasses.add(c) : bodyClas
 const audioMade = [];
 const docListeners = {};
 const store = {};
-let spoken = 0;
+let spoken = 0, lastSpoken = "";
 const ctx = {console, Math, JSON, Set, Object, Array, String, Number, Date, Promise, Uint8Array, parseInt,
   crypto: globalThis.crypto, TextEncoder,
   document: {body, querySelector: q => nodes[q], createElement: t => (t === "input" ? makeInput() : el(t)), addEventListener: (t, f) => (docListeners[t] = f)},
   localStorage: {getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); }},
-  speechSynthesis: {cancel() {}, speak() { spoken++; }}, SpeechSynthesisUtterance: function () {},
+  speechSynthesis: {cancel() {}, speak(u) { spoken++; lastSpoken = u.text; }}, SpeechSynthesisUtterance: function (t) { this.text = t; },
   Audio: function (src) { audioMade.push(src); this.play = () => Promise.resolve(); this.pause = () => {}; this.addEventListener = () => {}; },
   setTimeout: () => 0};
 ctx.window = ctx;
@@ -57,6 +57,11 @@ function skipChapters() {
 }
 (async () => {
 try {
+  // First start: the Thunder Ridge Heroes question about screen readers.
+  check(nodes["#story"].textContent.includes("Do you use a screen reader") && buttons().length === 2, "first run question");
+  check(spoken === 0, "spoke before the answer");
+  await click("Yes, I use a screen reader");
+  check(JSON.parse(store["gypsy-princess-rescue-settings"]).speak === false, "screen reader answer saved");
   check(nodes["#story"].textContent.startsWith("It is the year 1648"), "intro text");
   check(focused === nodes["#story"], "story focus");
   click("Begin the adventure");
@@ -161,6 +166,16 @@ try {
   click("Leave this game"); click("Return to the story");
   check(S().stage === "ending", "return to ending");
   check(spoken === 0, "spoke without being asked");
+  // Read aloud on (F5): every screen reads the story, then each choice with its number.
+  docListeners.keydown({key: "F5", preventDefault() {}, target: nodes["#story"]});
+  check(ctx.__settings.speak === true && nodes["#voice-enabled"].checked, "F5 turns reading on");
+  ctx.__intro();
+  check(lastSpoken.includes("It is the year 1648") && lastSpoken.includes("1, ") && lastSpoken.includes("Scoreboard."), "reads story and choices: " + lastSpoken.slice(-120));
+  await click("Settings");
+  check(labels().some(l => l.includes("Read aloud (for players without a screen reader): on")), "read aloud setting");
+  await click("Read aloud (for players");
+  check(ctx.__settings.speak === false && JSON.parse(store["gypsy-princess-rescue-settings"]).speak === false, "read aloud off saved");
+  spoken = 0;
   check(!("gypsy-princess-rescue-players" in store) || !Object.keys(JSON.parse(store["gypsy-princess-rescue-players"]).players).length, "guest was saved");
 
   // Sign in, save and continue.
