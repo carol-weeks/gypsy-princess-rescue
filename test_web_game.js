@@ -33,6 +33,7 @@ ctx.window = ctx;
 vm.createContext(ctx);
 const code = fs.readFileSync(__dirname + "/www/manual.js", "utf8") + "\n"
   + fs.readFileSync(__dirname + "/www/storybook.js", "utf8").replace('if (typeof module !== "undefined")', "if (false)") + "\n"
+  + fs.readFileSync(__dirname + "/www/fairytale.js", "utf8").replace('if (typeof module !== "undefined")', "if (false)") + "\n"
   + fs.readFileSync(__dirname + "/www/minigames.js", "utf8").replace('if (typeof module !== "undefined")', "if (false)")
   + "\n" + fs.readFileSync(__dirname + "/www/game.js", "utf8")
   + "\nthis.__s = state; this.__G = MINI_GAMES; this.__play = playGame; this.__inputs = () => formInputs; this.__best = () => best; this.__signOut = signOut; this.__intro = intro; this.__settings = settings;";
@@ -50,8 +51,9 @@ function click(text) {
 const S = () => ctx.__s;
 const story = () => nodes["#story"].textContent;
 function skipChapters() {
-  for (let n = 0; n < 30 && ["chapter", "chapter_end"].includes(S().stage); n++)
-    click(S().stage === "chapter_end" ? "Continue the journey" : "Continue the story now");
+  for (let n = 0; n < 40 && ["chapter", "chapter_end", "tale"].includes(S().stage); n++)
+    click(S().stage === "tale" ? (labels().some(l => l.includes("Skip the fairy tale")) ? "Skip the fairy tale" : "Go on to chapter")
+      : S().stage === "chapter_end" ? "Continue the journey" : "Continue the story now");
 }
 (async () => {
 try {
@@ -60,6 +62,20 @@ try {
   click("Begin the adventure");
   check(S().stage === "level" && buttons().length === 3, "level asked first");
   click("Royal Princess");
+  check(S().stage === "tale" && S().place === "tale_opening" && nodes["#status"].textContent.includes("Page 1 of 5"), "fairy tale opening");
+  check(story().startsWith("Once upon a time") && !story().includes("{name}"), "fairy tale text");
+  click("Next page of the fairy tale");
+  check(nodes["#status"].textContent.includes("Page 2 of 5"), "fairy tale page 2");
+  click("Previous page");
+  check(nodes["#status"].textContent.includes("Page 1 of 5"), "fairy tale back");
+  for (let i = 0; i < 4; i++) click("Next page of the fairy tale");
+  click("Begin the adventure");
+  check(S().taleOpeningDone && S().stage === "tale" && nodes["#status"].textContent.includes("before chapter 1"), "fairy tale chapter page");
+  click("Hear the whole fairy tale so far");
+  check(story().startsWith("Once upon a time") && story().split("\n\n").length === 6, "fairy tale so far");
+  click("Back");
+  click("Go on to chapter 1");
+  check(S().talesHeard.includes("lantern"), "fairy tale page heard");
   check(S().level === 3 && S().stage === "chapter" && nodes["#status"].textContent.includes("Chapter 1 of 10: The Queen's Lantern"), "chapter 1");
   check(story().includes("Before the sun is up, Lantern Knight") && story().includes("Your tasks in this chapter"), "chapter 1 text");
   click("Play: Queen Sweetpea's Card Pairs");
@@ -103,6 +119,10 @@ try {
   while (!labels().some(l => l.includes("Finish"))) { buttons()[0].click(); click("Choose the next chapter"); }
   click("Finish");
   check(nodes["#story"].textContent.startsWith("You have lived a full life in Bellflower. At 100"), "ending text");
+  click("Hear the end of The Tale of the Gypsy Princess");
+  check(nodes["#status"].textContent.includes("Page 1 of 4") && !story().includes("{name}"), "fairy tale ending");
+  for (let i = 0; i < 3; i++) click("Next page of the fairy tale");
+  check(story().includes("The end."), "fairy tale last page");
   click("Hear the storybook ending");
   check(story().includes("the story of Lantern Knight, the Lantern Knight") || story().includes("Lantern Knight"), "epilogue");
   click("Return to the ending");
