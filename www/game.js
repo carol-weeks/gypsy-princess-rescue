@@ -125,6 +125,8 @@ const STORY = {
 const endingText = () => `You have lived a full life in Bellflower. At ${state.age}, you look back on ${state.journal.length} chapters. The realm remembers the day the cottage gates opened, and Marigold's books and gardens flourish for generations. Thank you for playing The Gypsy Princess Rescue. Press Start a new story to play again, or Read my journal to hear your life chapters.`;
 
 const statusEl = document.querySelector("#status");
+const titleEl = document.querySelector("#title");
+const artEl = document.querySelector("#art");
 const story = document.querySelector("#story");
 const choices = document.querySelector("#choices");
 const soundToggle = document.querySelector("#sounds-enabled");
@@ -176,14 +178,19 @@ const soundPlayer = {
 
 /* Music, sound, text size and colors are remembered on this device. */
 const SETTINGS_KEY = "gypsy-princess-rescue-settings";
-const SETTINGS_DEFAULTS = {music: false, musicVolume: 30, sounds: false, soundVolume: 35, large: false, contrast: false};
+const SETTINGS_DEFAULTS = {music: false, musicVolume: 30, sounds: false, soundVolume: 35, large: false, contrast: false, speak: false};
 const settings = Object.assign({}, SETTINGS_DEFAULTS);
+/* Like Thunder Ridge Heroes: the first time the game starts, it asks whether you use a screen reader.
+   "No" turns on reading aloud, so the game reads every story and every choice by itself. */
+let firstRun = true;
 try {
   const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
+  firstRun = typeof saved.speak !== "boolean";
   for (const key of Object.keys(SETTINGS_DEFAULTS)) if (typeof saved[key] === typeof SETTINGS_DEFAULTS[key]) settings[key] = saved[key];
 } catch (e) { /* broken settings: use the defaults */ }
 function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { /* storage blocked */ } }
 function applySettings() {
+  if (voiceToggle) voiceToggle.checked = settings.speak;
   soundToggle.checked = settings.sounds; soundPlayer.enabled = settings.sounds;
   musicToggle.checked = settings.music; soundPlayer.musicEnabled = settings.music;
   volumeControl.value = String(settings.soundVolume); soundPlayer.volume = settings.soundVolume / 100;
@@ -197,9 +204,9 @@ function applySettings() {
 const cue = name => soundPlayer.play(name);
 const music = name => soundPlayer.playMusic(name);
 
-/* The computer voice speaks only when asked, so it never talks over a screen reader. */
+/* The computer voice reads aloud only when Read aloud is on (F5), so it never talks over a screen reader. */
 function say(text, force = false) {
-  if (!force && !(voiceToggle && voiceToggle.checked)) return;
+  if (!force && !settings.speak) return;
   if (window.AppNative && AppNative.speak) AppNative.speak(text, 1, true);
   else if ("speechSynthesis" in window) {
     speechSynthesis.cancel();
@@ -212,7 +219,7 @@ function stopSpeaking() {
 }
 
 const state = {stage: "intro", place: "start", gate: 0, question: 0, steps: 0, age: 18, journal: [], rescued: false, finished: false,
-  chapter: 0, chapterPlayed: [], level: null, returnStage: "intro", mini: null, miniIndex: 0, player: null, passwordTries: 0};
+  chapter: 0, chapterPlayed: [], level: null, taleOpeningDone: false, talesHeard: [], talePage: 0, returnStage: "intro", mini: null, miniIndex: 0, player: null, passwordTries: 0};
 const levelName = () => LEVELS[state.level || 2].name;
 const fill = text => text.split("{name}").join(state.player || STORYBOOK.guest_name);
 const gameIndex = key => MINI_GAMES.findIndex(G => G.key === key);
@@ -224,8 +231,32 @@ const starsText = n => !n ? "no stars yet" : `${n} star${n === 1 ? "" : "s"}`;
 
 /* Show one scene. Focus moves to the story so a screen reader reads it at once;
    Tab then reaches the numbered choices. */
+/* The Thunder Ridge Heroes look: a title, pictures and a background color for the screen (www/look.js). */
+function currentLook() {
+  const base = LOOK.stages[state.stage] || LOOK.home;
+  if (LOOK.chapter_stages.includes(state.stage)) {
+    const ch = CHAPTERS[Math.max(0, Math.min(CHAPTERS.length - 1, state.stage === "chapter_end" ? state.chapter - 1 : state.chapter))];
+    const look = LOOK.chapters[ch.id] || {};
+    return {title: `Chapter ${CHAPTERS.indexOf(ch) + 1}: ${ch.title}`, art: look.art || base.art, color: look.color || base.color};
+  }
+  if (state.stage === "mini_game" && state.mini) return Object.assign({}, base, {title: state.mini.constructor.title});
+  if (state.stage === "mini_result" && state.mini) {
+    const stars = state.mini.stars ? state.mini.stars() : 0;
+    return Object.assign({}, base, {title: `${state.mini.constructor.title}: ${starsText(stars)}`, art: "⭐".repeat(stars) || "🌼"});
+  }
+  return base;
+}
+function applyLook() {
+  const look = currentLook();
+  if (titleEl) titleEl.textContent = look.title;
+  if (artEl) artEl.textContent = look.art;
+  document.title = look.title === LOOK.home.title ? look.title : `${look.title} - ${LOOK.home.title}`;
+  if (document.documentElement && document.documentElement.style) document.documentElement.style.setProperty("--bg", look.color);
+}
+
 function screen(message, line, buttons, fields = []) {
   currentText = line;
+  applyLook();
   statusEl.textContent = message;
   story.textContent = line;
   choices.replaceChildren();
@@ -254,7 +285,8 @@ function screen(message, line, buttons, fields = []) {
   if (formInputs.length) formInputs[0].focus();
   else story.focus();
   if (typeof window.scrollTo === "function") window.scrollTo(0, 0);
-  say(`${message} ${line}`);
+  // Read aloud, like Thunder Ridge Heroes: the story, then every choice with its number.
+  say(`${message} ${line} ` + buttons.map(([label], i) => `${i + 1}, ${label}.`).join(" "));
   autosave();
 }
 
@@ -278,6 +310,12 @@ function setVolume(key, value) {
 }
 soundToggle.addEventListener("change", () => setSounds(soundToggle.checked));
 musicToggle.addEventListener("change", () => setMusic(musicToggle.checked));
+if (voiceToggle) voiceToggle.addEventListener("change", () => setSpeak(voiceToggle.checked));
+function setSpeak(on) {
+  settings.speak = on;
+  saveSettings(); applySettings();
+  if (!on) stopSpeaking();
+}
 volumeControl.addEventListener("input", () => setVolume("soundVolume", Number(volumeControl.value)));
 musicVolumeControl.addEventListener("input", () => setVolume("musicVolume", Number(musicVolumeControl.value)));
 applySettings();
@@ -303,13 +341,71 @@ function intro() {
     [state.player ? `Player: ${state.player}. Save, switch player or sign out` : "Sign in and save progress", accountMenu],
     ["Scoreboard", () => scoreboard(intro)], ["Instruction manual", () => manualContents(intro)],
     [`Settings: level (${levelName()}), music, sound and text size`, () => settingsMenu(intro)]);
-  screen(`Alternate realm, 1600s. Tab moves; Enter or Space chooses; number keys pick a choice. F1 help, F2 back to the story, F3 music, F4 sound effects, Escape stops the computer voice. ${who}`,
+  screen(`Alternate realm, 1600s. Tab moves; Enter or Space chooses; number keys pick a choice. F1 help, F2 back to the story, F3 music, F4 sound effects, F5 reading aloud, Escape stops the computer voice. ${who}`,
     STORY.intro, buttons);
 }
 
 function startRoute() {
-  if (state.level === null) chooseLevel(route, true);
-  else route();
+  if (state.level === null) chooseLevel(beginJourney, true);
+  else beginJourney();
+}
+function beginJourney() {
+  if (!state.taleOpeningDone) return taleOpening(0);
+  route();
+}
+
+/* ----- the fairy tale: Grandmother Rosa's pages (www/fairytale.js) ----- */
+const taleLevel = () => String(state.level || 2);
+function taleOpening(page) {
+  state.stage = "tale";
+  state.place = "tale_opening";
+  state.talePage = page;
+  const pages = FAIRY_TALE.opening[taleLevel()];
+  if (page === 0) cue("page");
+  music("castle");
+  const last = page >= pages.length - 1;
+  const buttons = [[last ? "Begin the adventure" : "Next page of the fairy tale", last ? endTaleOpening : () => taleOpening(page + 1)]];
+  if (page > 0) buttons.push(["Previous page", () => taleOpening(page - 1)]);
+  buttons.push(["Skip the fairy tale and begin the adventure", endTaleOpening]);
+  screen(`${FAIRY_TALE.title}, told by ${FAIRY_TALE.teller}. Page ${page + 1} of ${pages.length}. Level: ${levelName()}.`,
+    fill(pages[page]), buttons);
+}
+function endTaleOpening() {
+  state.taleOpeningDone = true;
+  state.place = "start";
+  beginJourney();
+}
+function taleChapterDue() {
+  const ch = CHAPTERS[state.chapter];
+  return Boolean(FAIRY_TALE.chapters[ch.id]) && !state.talesHeard.includes(ch.id);
+}
+function taleChapter() {
+  const ch = CHAPTERS[state.chapter];
+  state.stage = "tale";
+  state.place = "chapter";
+  cue("page");
+  music(ch.music);
+  const goOn = () => { state.talesHeard.push(ch.id); chapterScene(false, ""); };
+  screen(`${FAIRY_TALE.title}, before chapter ${state.chapter + 1}: ${ch.title}.`, fill(FAIRY_TALE.chapters[ch.id][taleLevel()]),
+    [[`Go on to chapter ${state.chapter + 1}: ${ch.title}`, goOn], ["Hear the whole fairy tale so far", () => taleSoFar(taleChapter)]]);
+}
+function taleSoFar(back) {
+  const lvl = taleLevel(), current = CHAPTERS[Math.min(state.chapter, CHAPTERS.length - 1)];
+  const parts = FAIRY_TALE.opening[lvl].map(fill).concat(CHAPTERS
+    .filter(c => FAIRY_TALE.chapters[c.id] && (state.talesHeard.includes(c.id) || c === current))
+    .map(c => fill(FAIRY_TALE.chapters[c.id][lvl])));
+  screen(`${FAIRY_TALE.title}: the tale so far.`, parts.join("\n\n"), [["Back", back]]);
+}
+function taleEnding(page) {
+  state.stage = "ending";
+  music("ending");
+  const pages = FAIRY_TALE.ending[taleLevel()];
+  const last = page >= pages.length - 1;
+  const buttons = [[last ? "Hear the storybook ending" : "Next page of the fairy tale", last ? epilogue : () => taleEnding(page + 1)]];
+  if (page > 0) buttons.push(["Previous page", () => taleEnding(page - 1)]);
+  buttons.push(["Return to the ending", ending]);
+  if (page === 0) cue("sparkle");
+  screen(`The end of ${FAIRY_TALE.title}. Page ${page + 1} of ${pages.length}.`, fill(pages[page]), buttons);
 }
 function route() {
   if (state.gate < STORY.gates.length && chapterDue(state.gate)) return chapterScene();
@@ -385,12 +481,16 @@ function ending() {
   state.finished = true;
   music("ending");
   screen(`The end of your life story. Age ${state.age}. Chapters recorded: ${state.journal.length}.`, endingText(),
-    [["Hear the storybook ending", epilogue], ["Read my journal", readJournal], ["Start a new story", reset],
+    [[`Hear the end of ${FAIRY_TALE.title}`, () => taleEnding(0)], ["Hear the storybook ending", epilogue], ["Read my journal", readJournal], ["Start a new story", reset],
      ["Play the mini games", openGames], ...storyTools(ending)]);
 }
 /* ----- the storybook chapters ----- */
 const chapterDue = point => state.chapter < CHAPTERS.length && CHAPTERS[state.chapter].before <= point;
-function chapterScene(full = false, before = "") {
+function chapterScene(full = false, before = null) {
+  if (before === null) {
+    if (taleChapterDue()) return taleChapter();
+    before = "";
+  }
   state.stage = "chapter";
   state.place = "chapter";
   const ch = CHAPTERS[state.chapter];
@@ -478,16 +578,18 @@ function setLevel(n, then) {
 function settingsMenu(back, note = "") {
   state.stage = "settings";
   const on = v => (v ? "on" : "off");
-  const names = {music: "Music", sounds: "Sound effects", large: "Large text", contrast: "High contrast", musicVolume: "Music volume", soundVolume: "Sound effects volume"};
+  const names = {speak: "Read aloud", music: "Music", sounds: "Sound effects", large: "Large text", contrast: "High contrast", musicVolume: "Music volume", soundVolume: "Sound effects volume"};
   const flip = key => {
     if (key === "music") setMusic(!settings.music);
     else if (key === "sounds") setSounds(!settings.sounds);
+    else if (key === "speak") setSpeak(!settings.speak);
     else { settings[key] = !settings[key]; saveSettings(); applySettings(); }
     settingsMenu(back, `${names[key]} is now ${on(settings[key])}. `);
   };
   const volume = (key, step) => { setVolume(key, settings[key] + step); settingsMenu(back, `${names[key]} is now ${settings[key]} percent. `); };
-  screen("Settings.", `${note}Choose a setting to change it. Music, sound, text size and colors are remembered on this device. The level is saved with your player. The music and sound switches and volume sliders are also at the bottom of the page. F3 turns the music on or off, and F4 turns sound effects on or off, at any time.`, [
+  screen("Settings.", `${note}Choose a setting to change it. Read aloud, music, sound, text size and colors are remembered on this device. The level is saved with your player. F3 turns the music on or off, F4 turns sound effects on or off, and F5 turns reading aloud on or off, at any time.`, [
     [`Level: ${levelName()}, ${LEVELS[state.level || 2].ages}. Change the level`, () => chooseLevel(() => settingsMenu(back))],
+    [`Read aloud (for players without a screen reader): ${on(settings.speak)}. Turn it ${on(!settings.speak)}`, () => flip("speak")],
     [`Music: ${on(settings.music)}. Turn it ${on(!settings.music)}`, () => flip("music")],
     [`Music louder (now ${settings.musicVolume} percent)`, () => volume("musicVolume", 10)],
     [`Music softer (now ${settings.musicVolume} percent)`, () => volume("musicVolume", -10)],
@@ -615,7 +717,8 @@ const hasStory = () => state.place !== "start" || state.steps > 0 || state.chapt
 function progress() {
   return {place: state.place, gate: state.gate, question: state.question, steps: state.steps, age: state.age,
     journal: state.journal.slice(), rescued: state.rescued, finished: state.finished,
-    chapter: state.chapter, chapterPlayed: state.chapterPlayed.slice(), level: state.level};
+    chapter: state.chapter, chapterPlayed: state.chapterPlayed.slice(), level: state.level,
+    taleOpeningDone: state.taleOpeningDone, talesHeard: state.talesHeard.slice(), talePage: state.talePage};
 }
 function savePlayer() {
   const p = state.player && playersData.players[state.player];
@@ -628,7 +731,7 @@ function savePlayer() {
 function autosave() { if (state.player) savePlayer(); }
 function clearStory() {
   Object.assign(state, {place: "start", gate: 0, question: 0, steps: 0, age: 18, journal: [], rescued: false, finished: false,
-    chapter: 0, chapterPlayed: []});
+    chapter: 0, chapterPlayed: [], taleOpeningDone: false, talesHeard: [], talePage: 0});
 }
 function restore(saved) {
   clearStory();
@@ -645,9 +748,16 @@ function restore(saved) {
     state.chapter = CHAPTERS.filter(c => c.before < point).length;
   }
   state.chapterPlayed = (saved.chapterPlayed || []).filter(k => gameIndex(k) >= 0);
+  // A story saved before the fairy tale: the opening counts as heard once the journey has begun,
+  // and Grandmother Rosa's pages for chapters already finished are not repeated.
+  state.taleOpeningDone = typeof saved.taleOpeningDone === "boolean" ? saved.taleOpeningDone : (state.place !== "start" || state.gate > 0);
+  state.talesHeard = Array.isArray(saved.talesHeard) ? saved.talesHeard.map(String).filter(h => FAIRY_TALE.chapters[h])
+    : CHAPTERS.slice(0, state.chapter).map(c => c.id);
+  state.talePage = Math.max(0, Number(saved.talePage) || 0);
 }
 function continueStory() {
-  if (state.place === "quiz" && state.gate < STORY.gates.length) askGate("Welcome back. ");
+  if (state.place === "tale_opening") taleOpening(Math.min(state.talePage, FAIRY_TALE.opening[taleLevel()].length - 1));
+  else if (state.place === "quiz" && state.gate < STORY.gates.length) askGate("Welcome back. ");
   else if (state.place === "chapter" && state.chapter < CHAPTERS.length) chapterScene();
   else if (state.place === "chapter_end") continueAfterChapter();
   else if (state.place === "rescue") rescue();
@@ -848,18 +958,28 @@ function manualForCurrentGame() {
 /* ----- keyboard ----- */
 document.querySelector("#read-aloud").addEventListener("click", () => say(`${statusEl.textContent}. ${story.textContent}`, true));
 document.querySelector("#stop-speaking").addEventListener("click", stopSpeaking);
+/* The button bar, like Thunder Ridge Heroes: Menu, Help and Settings. */
+function keyboardHelp() {
+  const help = "Keyboard help. Tab and Shift Tab move between the story and the choices. Enter or Space chooses. Number keys 1 to 9 and 0 pick choices 1 to 10. F2 moves back to the story. F3 turns music on or off. F4 turns sound effects on or off. F5 turns reading aloud on or off. Escape stops the computer voice. After the choices come the game buttons: Read story aloud, Stop speaking, Menu, Help and Settings.";
+  statusEl.textContent = help;
+  story.textContent = `${help}\n\n${currentText}`;
+  story.focus();
+  say(help);
+}
+document.querySelector("#menu-button").addEventListener("click", () => { stopSpeaking(); intro(); });
+document.querySelector("#help-button").addEventListener("click", keyboardHelp);
+document.querySelector("#settings-button").addEventListener("click", () => settingsMenu(intro));
 document.addEventListener("keydown", event => {
-  if (event.key === "F1") {
-    event.preventDefault();
-    const help = "Keyboard help. Tab and Shift Tab move between the story and the choices. Enter or Space chooses. Number keys 1 to 9 and 0 pick choices 1 to 10. F2 moves back to the story. F3 turns music on or off. F4 turns sound effects on or off. Escape stops the computer voice.";
-    statusEl.textContent = help;
-    story.textContent = `${help}\n\n${currentText}`;
-    story.focus();
-    say(help);
-    return;
-  }
+  if (event.key === "F1") { event.preventDefault(); keyboardHelp(); return; }
   if (event.key === "F2") { event.preventDefault(); story.textContent = currentText; story.focus(); return; }
   if (event.key === "F3") { event.preventDefault(); setMusic(!settings.music); statusEl.textContent = `Music ${settings.music ? "on" : "off"}.`; return; }
+  if (event.key === "F5") {
+    event.preventDefault();
+    setSpeak(!settings.speak);
+    statusEl.textContent = settings.speak ? "Reading aloud on." : "Reading aloud off. Your screen reader still reads everything.";
+    say("Reading aloud on.");
+    return;
+  }
   if (event.key === "F4") { event.preventDefault(); setSounds(!settings.sounds); statusEl.textContent = `Sound effects ${settings.sounds ? "on" : "off"}.`; return; }
   if (event.key === "Escape") { stopSpeaking(); return; }
   if (event.ctrlKey || event.altKey || event.metaKey) return;
@@ -871,4 +991,11 @@ document.addEventListener("keydown", event => {
     if (button) { event.preventDefault(); button.click(); }
   }
 });
-intro();
+function firstRunQuestion() {
+  state.stage = "first_run";
+  screen("Welcome to The Gypsy Princess Rescue!", "Welcome to The Gypsy Princess Rescue! Do you use a screen reader, like TalkBack, Narrator or NVDA?", [
+    ["Yes, I use a screen reader. The game will not read aloud by itself.", () => { setSpeak(false); intro(); }],
+    ["No. Please read everything aloud.", () => { setSpeak(true); intro(); }]]);
+}
+if (firstRun) firstRunQuestion();
+else intro();

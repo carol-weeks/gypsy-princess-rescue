@@ -15,24 +15,27 @@ function el(tag = "div") {
 const makeInput = () => Object.assign(el("input"), {value: ""});
 const nodes = {"#status": el("p"), "#story": el("p"), "#choices": el("nav"), "#sounds-enabled": el("input"),
   "#voice-enabled": el("input"), "#volume": el("input"), "#read-aloud": el("button"), "#stop-speaking": el("button"),
-  "#music-enabled": el("input"), "#music-volume": el("input")};
+  "#music-enabled": el("input"), "#music-volume": el("input"), "#title": el("h1"), "#art": el("div"),
+  "#menu-button": el("button"), "#help-button": el("button"), "#settings-button": el("button")};
 const bodyClasses = new Set();
 const body = {classList: {toggle: (c, on) => (on ? bodyClasses.add(c) : bodyClasses.delete(c))}};
 const audioMade = [];
 const docListeners = {};
 const store = {};
-let spoken = 0;
+let spoken = 0, lastSpoken = "";
 const ctx = {console, Math, JSON, Set, Object, Array, String, Number, Date, Promise, Uint8Array, parseInt,
   crypto: globalThis.crypto, TextEncoder,
-  document: {body, querySelector: q => nodes[q], createElement: t => (t === "input" ? makeInput() : el(t)), addEventListener: (t, f) => (docListeners[t] = f)},
+  document: {body, documentElement: {style: {setProperty: (k, v) => { ctx.__root = v; }}}, querySelector: q => nodes[q], createElement: t => (t === "input" ? makeInput() : el(t)), addEventListener: (t, f) => (docListeners[t] = f)},
   localStorage: {getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); }},
-  speechSynthesis: {cancel() {}, speak() { spoken++; }}, SpeechSynthesisUtterance: function () {},
+  speechSynthesis: {cancel() {}, speak(u) { spoken++; lastSpoken = u.text; }}, SpeechSynthesisUtterance: function (t) { this.text = t; },
   Audio: function (src) { audioMade.push(src); this.play = () => Promise.resolve(); this.pause = () => {}; this.addEventListener = () => {}; },
   setTimeout: () => 0};
 ctx.window = ctx;
 vm.createContext(ctx);
 const code = fs.readFileSync(__dirname + "/www/manual.js", "utf8") + "\n"
   + fs.readFileSync(__dirname + "/www/storybook.js", "utf8").replace('if (typeof module !== "undefined")', "if (false)") + "\n"
+  + fs.readFileSync(__dirname + "/www/fairytale.js", "utf8").replace('if (typeof module !== "undefined")', "if (false)") + "\n"
+  + fs.readFileSync(__dirname + "/www/look.js", "utf8") + "\n"
   + fs.readFileSync(__dirname + "/www/minigames.js", "utf8").replace('if (typeof module !== "undefined")', "if (false)")
   + "\n" + fs.readFileSync(__dirname + "/www/game.js", "utf8")
   + "\nthis.__s = state; this.__G = MINI_GAMES; this.__play = playGame; this.__inputs = () => formInputs; this.__best = () => best; this.__signOut = signOut; this.__intro = intro; this.__settings = settings;";
@@ -48,27 +51,54 @@ function click(text) {
   return b.click();
 }
 const S = () => ctx.__s;
+const rootColor = () => ctx.__root;
 const story = () => nodes["#story"].textContent;
 function skipChapters() {
-  for (let n = 0; n < 30 && ["chapter", "chapter_end"].includes(S().stage); n++)
-    click(S().stage === "chapter_end" ? "Continue the journey" : "Continue the story now");
+  for (let n = 0; n < 40 && ["chapter", "chapter_end", "tale"].includes(S().stage); n++)
+    click(S().stage === "tale" ? (labels().some(l => l.includes("Skip the fairy tale")) ? "Skip the fairy tale" : "Go on to chapter")
+      : S().stage === "chapter_end" ? "Continue the journey" : "Continue the story now");
 }
 (async () => {
 try {
+  // First start: the Thunder Ridge Heroes question about screen readers.
+  check(nodes["#story"].textContent.includes("Do you use a screen reader") && buttons().length === 2, "first run question");
+  check(spoken === 0, "spoke before the answer");
+  await click("Yes, I use a screen reader");
+  check(JSON.parse(store["gypsy-princess-rescue-settings"]).speak === false, "screen reader answer saved");
   check(nodes["#story"].textContent.startsWith("It is the year 1648"), "intro text");
+  // The Thunder Ridge Heroes look: title, pictures and a color for each screen.
+  check(nodes["#title"].textContent === "The Gypsy Princess Rescue" && nodes["#art"].textContent.includes("👑") && rootColor() === "#6a1b9a", "home look");
   check(focused === nodes["#story"], "story focus");
   click("Begin the adventure");
   check(S().stage === "level" && buttons().length === 3, "level asked first");
   click("Royal Princess");
+  check(S().stage === "tale" && S().place === "tale_opening" && nodes["#status"].textContent.includes("Page 1 of 5"), "fairy tale opening");
+  check(story().startsWith("Once upon a time") && !story().includes("{name}"), "fairy tale text");
+  check(nodes["#title"].textContent === "The Tale of the Gypsy Princess" && rootColor() === "#5d4037", "fairy tale look");
+  click("Next page of the fairy tale");
+  check(nodes["#status"].textContent.includes("Page 2 of 5"), "fairy tale page 2");
+  click("Previous page");
+  check(nodes["#status"].textContent.includes("Page 1 of 5"), "fairy tale back");
+  for (let i = 0; i < 4; i++) click("Next page of the fairy tale");
+  click("Begin the adventure");
+  check(S().taleOpeningDone && S().stage === "tale" && nodes["#status"].textContent.includes("before chapter 1"), "fairy tale chapter page");
+  click("Hear the whole fairy tale so far");
+  check(story().startsWith("Once upon a time") && story().split("\n\n").length === 6, "fairy tale so far");
+  click("Back");
+  click("Go on to chapter 1");
+  check(S().talesHeard.includes("lantern"), "fairy tale page heard");
   check(S().level === 3 && S().stage === "chapter" && nodes["#status"].textContent.includes("Chapter 1 of 10: The Queen's Lantern"), "chapter 1");
   check(story().includes("Before the sun is up, Lantern Knight") && story().includes("Your tasks in this chapter"), "chapter 1 text");
+  check(nodes["#title"].textContent === "Chapter 1: The Queen's Lantern" && nodes["#art"].textContent.includes("🏮") && rootColor() === "#4a148c", "chapter look");
   click("Play: Queen Sweetpea's Card Pairs");
   check(S().mini.pairs === 5, "royal princess pairs");
+  check(nodes["#title"].textContent === "Queen Sweetpea's Card Pairs" && rootColor() === "#1565c0", "mini game look");
   for (let n = 1, r = 7; S().stage === "mini_game" && n < 5000; n++) {
     r = (r * 1103515245 + 12345) % 2147483648;
     buttons()[Math.floor(r / 65536) % S().mini.options().length].click();
   }
   check(S().chapterPlayed.includes("MemoryPairs"), "chapter game recorded");
+  check(nodes["#title"].textContent.startsWith("Queen Sweetpea's Card Pairs: ") && nodes["#title"].textContent.includes("star"), "mini game result title");
   click("Back to the chapter");
   check(S().stage === "chapter" && story().includes("Played. Best:"), "back to chapter");
   click("Hear the story so far");
@@ -103,6 +133,10 @@ try {
   while (!labels().some(l => l.includes("Finish"))) { buttons()[0].click(); click("Choose the next chapter"); }
   click("Finish");
   check(nodes["#story"].textContent.startsWith("You have lived a full life in Bellflower. At 100"), "ending text");
+  click("Hear the end of The Tale of the Gypsy Princess");
+  check(nodes["#status"].textContent.includes("Page 1 of 4") && !story().includes("{name}"), "fairy tale ending");
+  for (let i = 0; i < 3; i++) click("Next page of the fairy tale");
+  check(story().includes("The end."), "fairy tale last page");
   click("Hear the storybook ending");
   check(story().includes("the story of Lantern Knight, the Lantern Knight") || story().includes("Lantern Knight"), "epilogue");
   click("Return to the ending");
@@ -141,6 +175,16 @@ try {
   click("Leave this game"); click("Return to the story");
   check(S().stage === "ending", "return to ending");
   check(spoken === 0, "spoke without being asked");
+  // Read aloud on (F5): every screen reads the story, then each choice with its number.
+  docListeners.keydown({key: "F5", preventDefault() {}, target: nodes["#story"]});
+  check(ctx.__settings.speak === true && nodes["#voice-enabled"].checked, "F5 turns reading on");
+  ctx.__intro();
+  check(lastSpoken.includes("It is the year 1648") && lastSpoken.includes("1, ") && lastSpoken.includes("Scoreboard."), "reads story and choices: " + lastSpoken.slice(-120));
+  await click("Settings");
+  check(labels().some(l => l.includes("Read aloud (for players without a screen reader): on")), "read aloud setting");
+  await click("Read aloud (for players");
+  check(ctx.__settings.speak === false && JSON.parse(store["gypsy-princess-rescue-settings"]).speak === false, "read aloud off saved");
+  spoken = 0;
   check(!("gypsy-princess-rescue-players" in store) || !Object.keys(JSON.parse(store["gypsy-princess-rescue-players"]).players).length, "guest was saved");
 
   // Sign in, save and continue.

@@ -3,23 +3,28 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#24183b">
+  <meta name="theme-color" content="#6a1b9a">
   <meta name="description" content="An accessible story adventure in an enchanted 1600s realm, with twenty mini games.">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="style.css">
   <title>The Gypsy Princess Rescue</title>
 </head>
 <body>
-  <main id="game" class="game" aria-labelledby="game-title">
-    <header>
-      <h1 id="game-title">The Gypsy Princess Rescue</h1>
-      <p id="status" role="status" aria-live="polite"></p>
-    </header>
-    <section aria-labelledby="scene-title" class="scene">
-      <h2 id="scene-title" class="visually-hidden">Story and game instructions</h2>
-      <p id="story" tabindex="0"></p>
-    </section>
+  <main id="game" class="game" aria-labelledby="title">
+    <h1 id="title" tabindex="-1">The Gypsy Princess Rescue</h1>
+    <div id="art" aria-hidden="true"></div>
+    <p id="status" role="status" aria-live="polite"></p>
+    <p id="story" tabindex="0"></p>
     <nav id="choices" aria-label="Game choices"></nav>
+    <nav id="bar" aria-label="Game buttons">
+      <button id="read-aloud" type="button">Read story aloud</button>
+      <button id="stop-speaking" type="button">Stop speaking (Escape)</button>
+      <button id="menu-button" type="button">Menu</button>
+      <button id="help-button" type="button">Help (F1)</button>
+      <button id="settings-button" type="button">Settings</button>
+    </nav>
+    <!-- The switches live in the Settings screen, like Thunder Ridge Heroes; these hidden ones keep the same settings. -->
+    <div id="switches" hidden>
     <fieldset class="sound-controls">
       <legend>Music and sound</legend>
       <label><input id="music-enabled" type="checkbox"> Play music (F3)</label>
@@ -31,16 +36,15 @@
     </fieldset>
     <fieldset class="sound-controls">
       <legend>Voice</legend>
-      <label><input id="voice-enabled" type="checkbox"> Game reads every new scene (for play without a screen reader)</label>
+      <label><input id="voice-enabled" type="checkbox"> Read aloud: the game reads every story and choice (F5; for players without a screen reader)</label>
     </fieldset>
-    <div class="utilities">
-      <button id="read-aloud" type="button">Read story aloud</button>
-      <button id="stop-speaking" type="button">Stop speaking</button>
     </div>
     <p class="help">Keyboard: Tab and Shift+Tab move between the story and the choices. Enter or Space selects. Number keys pick a choice. Press F1 for help, F3 for music and F4 for sound effects. The game works with a screen reader and does not require sound.</p>
   </main>
   <script src="manual.js"></script>
   <script src="storybook.js"></script>
+  <script src="fairytale.js"></script>
+  <script src="look.js"></script>
   <script src="minigames.js"></script>
   <script src="game.js"></script>
   <script>
